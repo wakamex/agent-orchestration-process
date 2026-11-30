@@ -136,7 +136,7 @@ aop run --agent claude --profile sealed --system-prompt '' --tools Bash,Read,Wri
 
 ### Cursor Agent
 
-Cursor's updater can switch the `agent`, `grok` and `cursor-agent` commands to the Grok agent host, whose `--version` ends in `[unified]` and which rejects Cursor Agent's options. AOP then runs the Cursor Agent build the switch replaced, recorded in `~/.cursor/grok-switch.json`, or the newest one under `~/.local/share/cursor-agent/versions/`, and fails before the run when none is installed. `cursor-agent update --channel cursor` switches the commands back, and `AOP_CURSOR_BIN` names the executable outright.
+Cursor's updater can switch the `agent`, `grok` and `cursor-agent` commands to the Grok agent host, whose `--version` ends in `[unified]` and which rejects Cursor Agent's options. AOP then runs the Cursor Agent build the switch replaced, recorded in `~/.cursor/grok-switch.json`, or the newest one under `~/.local/share/cursor-agent/versions/`, and fails before the run when none is installed. Cursor's updater can also delete old Cursor Agent builds, after which Cursor runs fail with that message. `cursor-agent update --channel cursor` switches the commands back, and `AOP_CURSOR_BIN` names the executable outright.
 
 For `edit` and `review`, AOP seeds CLI configuration, skills, plugins, policies, and authentication
 without copying IDE extensions. Project metadata, chats, tracking data, and Cursor-created worktrees
@@ -189,7 +189,7 @@ Set `AOP_AGY_SOURCE_DIR` for a nonstandard source profile.
 
 ### Grok Build
 
-Grok Build 2 can sign in with a Cursor account, which it keeps under the `cursor` entry of `auth.json` and uses for inference through `api2.cursor.sh`. AOP then records the run's credential source as `cursor-oauth` (`xai-oauth` for an xAI sign-in); both are subscription billing. Grok Build 2.0.5 passed a live run under `host` and `edit`, and a `--no-web` run that refused shell and web search.
+The switch to Grok Build 2 does not carry over an existing Grok sign-in: Grok reports "You are not authenticated" until `grok login --device-code` signs in again. Grok Build 2 can sign in with a Cursor account, which it keeps under the `cursor::session` entry of `auth.json` and uses for inference through `api2.cursor.sh`. AOP then records the run's credential source as `cursor-oauth` (`xai-oauth` for an xAI sign-in); both are subscription billing. Grok Build 2 also serves Cursor's models, such as `composer-2.5`, which AOP prices at Cursor's rates in model-prices. Grok Build 2.0.5 has run live through AOP under `host`, `edit` with `--effort high` and a resume, and `sealed --no-web`, where it refused shell and web search.
 
 For `edit` and `review`, AOP seeds authentication, configuration, rules, skills, agents, commands,
 hooks, personas, plugins, and workflows into a private `GROK_HOME`. It does not copy sessions, logs,

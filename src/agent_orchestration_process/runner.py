@@ -2694,11 +2694,15 @@ class GrokAdapter:
         if modes and "api_key" not in modes and modes <= {"oidc", "web_login"}:
             return BillingProvenance(
                 route="subscription",
-                # Grok Build 2 signs in with Cursor under the "cursor" entry,
-                # and uses that sign-in when it holds one.
+                # Grok Build 2 signs in with Cursor under an entry keyed
+                # "cursor::session", and uses that sign-in when it holds one.
                 credential_source=(
                     "cursor-oauth"
-                    if isinstance(raw_auth, dict) and isinstance(raw_auth.get("cursor"), dict)
+                    if isinstance(raw_auth, dict)
+                    and any(
+                        key.partition("::")[0] == "cursor" and isinstance(value, dict)
+                        for key, value in raw_auth.items()
+                    )
                     else "xai-oauth"
                 ),
                 detected_by="Grok authentication metadata",
@@ -2837,9 +2841,16 @@ def cursor_agent_binary(environment: Mapping[str, str] = os.environ) -> str:
     configured = environment.get("AOP_CURSOR_BIN")
     if configured:
         return configured
+    agent = shutil.which("agent", path=environment.get("PATH"))
+    if agent is None:
+        return "agent"
     try:
         version = subprocess.run(
-            ["agent", "--version"], capture_output=True, text=True, timeout=30
+            [agent, "--version"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=30,
         ).stdout
     except (OSError, subprocess.SubprocessError):
         return "agent"

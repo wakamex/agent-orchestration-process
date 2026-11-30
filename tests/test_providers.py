@@ -172,7 +172,7 @@ class ProvidersTest(AOPTestCase):
         xai = {"https://auth.x.ai::user": {"key": "k", "auth_mode": "oidc"}}
 
         assert billing(xai) == ("subscription", "xai-oauth")
-        assert billing({**xai, "cursor": {"key": "k", "auth_mode": "oidc"}}) == (
+        assert billing({**xai, "cursor::session": {"key": "k", "auth_mode": "oidc"}}) == (
             "subscription",
             "cursor-oauth",
         )
@@ -764,9 +764,8 @@ class ProvidersTest(AOPTestCase):
         bin_dir = tmp_path / "bin"
         bin_dir.mkdir()
         agent = bin_dir / "agent"
-        monkeypatch.setenv("PATH", os.fspath(bin_dir))
         home = tmp_path / "home"
-        environment = {"HOME": os.fspath(home)}
+        environment = {"HOME": os.fspath(home), "PATH": os.fspath(bin_dir)}
 
         def install(version: str) -> None:
             agent.write_text(f"#!/bin/sh\necho '{version}'\n")
@@ -791,6 +790,14 @@ class ProvidersTest(AOPTestCase):
         assert cursor_agent_binary({**environment, "AOP_CURSOR_BIN": "/opt/agent"}) == (
             "/opt/agent"
         )
+        # The build the switch replaced comes first, even when it is not the newest.
+        switched_from = versions / "2026.11.05-aaaaaaa" / "cursor-agent"
+        (home / ".cursor").mkdir(parents=True)
+        (home / ".cursor" / "grok-switch.json").write_text(json.dumps({
+            "schema": 1,
+            "previous": {"agentTarget": os.fspath(switched_from)},
+        }))
+        assert cursor_agent_binary(environment) == os.fspath(switched_from)
 
     def test_devin_defaults_to_swe_and_resumes_exact_session(
         self,

@@ -2694,7 +2694,13 @@ class GrokAdapter:
         if modes and "api_key" not in modes and modes <= {"oidc", "web_login"}:
             return BillingProvenance(
                 route="subscription",
-                credential_source="xai-oauth",
+                # Grok Build 2 signs in with Cursor under the "cursor" entry,
+                # and uses that sign-in when it holds one.
+                credential_source=(
+                    "cursor-oauth"
+                    if isinstance(raw_auth, dict) and isinstance(raw_auth.get("cursor"), dict)
+                    else "xai-oauth"
+                ),
                 detected_by="Grok authentication metadata",
             )
         if modes == {"api_key"} or (not modes and environment.get("XAI_API_KEY")):

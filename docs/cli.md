@@ -83,7 +83,7 @@ aop run --agent codex --profile sealed --no-web \
 | Claude | `api.anthropic.com:443` for inference, `platform.claude.com:443` for OAuth token refresh |
 | Codex | `chatgpt.com:443`; AOP refreshes Codex logins outside the sandbox |
 | OpenCode | `opencode.ai:443` |
-| Grok | `auth.x.ai:443`, `cli-chat-proxy.grok.com:443` |
+| Grok | `api2.cursor.sh:443` (Grok Build 2's Cursor sign-in), `auth.x.ai:443`, `cli-chat-proxy.grok.com:443` |
 | DeepSeek Harness on its `deepseek-official` route | `api.deepseek.com:443` |
 | Devin | `server.codeium.com:443` |
 | Muse Code | `api.meta.ai:443` |

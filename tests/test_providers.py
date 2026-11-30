@@ -159,6 +159,26 @@ class ProvidersTest(AOPTestCase):
         with raises(AOPError, match="dsh effort must be one of"):
             runner.run(task="dsh-bad-effort", prompt="test", effort="ultra")
 
+    def test_grok_billing_names_the_cursor_sign_in_grok_build_2_uses(
+        self, tmp_path: Path
+    ) -> None:
+        from agent_orchestration_process import egress
+
+        def billing(auth: dict) -> tuple[str | None, str | None]:
+            (tmp_path / "auth.json").write_text(json.dumps(auth))
+            provenance = GrokAdapter._billing_provenance({"GROK_HOME": os.fspath(tmp_path)})
+            return provenance.route, provenance.credential_source
+
+        xai = {"https://auth.x.ai::user": {"key": "k", "auth_mode": "oidc"}}
+
+        assert billing(xai) == ("subscription", "xai-oauth")
+        assert billing({**xai, "cursor": {"key": "k", "auth_mode": "oidc"}}) == (
+            "subscription",
+            "cursor-oauth",
+        )
+        # Its no-web proxy lets the Cursor sign-in reach Cursor's API.
+        assert "api2.cursor.sh:443" in egress.allowed_endpoints("grok", [])
+
     def test_grok_run_and_exact_resume_use_native_headless_protocol(
         self,
         repository: Path,

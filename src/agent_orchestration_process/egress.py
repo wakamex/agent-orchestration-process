@@ -30,8 +30,9 @@ HARNESS_ENDPOINTS: dict[str, tuple[str, ...]] = {
     "claude": ("api.anthropic.com:443", "platform.claude.com:443"),
     # ChatGPT-login inference; AOP refreshes Codex tokens outside the sandbox.
     "codex": ("chatgpt.com:443",),
-    # xAI login and token refresh, and Grok Build's subscription inference.
-    "grok": ("auth.x.ai:443", "cli-chat-proxy.grok.com:443"),
+    # xAI login and token refresh, and Grok Build's subscription inference;
+    # Grok Build 2's Cursor sign-in sends inference to Cursor's API instead.
+    "grok": ("api2.cursor.sh:443", "auth.x.ai:443", "cli-chat-proxy.grok.com:443"),
     # Devin's API server: inference, login, and its model list.
     "devin": ("server.codeium.com:443",),
     # Muse Code's Meta API: inference and its model list.

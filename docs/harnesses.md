@@ -34,7 +34,7 @@ Every adapter supports bounded execution, exact resume, the `edit`, `review`, `s
 | Devin CLI | Sandboxed profiles | No | Account | No | API-equivalent | No | | 3000.11.234 |
 | OpenCode | All profiles | No | Account | No | API-equivalent | When emitted | | 1.19.3 |
 | Antigravity | No | No | Account | No | API-equivalent | No | 1.1.16 | 1.4.5 |
-| Grok Build | Sandboxed profiles | No | Account | No | API-equivalent | When emitted | | 1.0.60 |
+| Grok Build | Sandboxed profiles | No | Account | No | API-equivalent | When emitted | | 2.0.5 |
 | Hermes | All profiles | Experimental | Configured route | Yes | API-equivalent or Hermes's own figure | When emitted | | 0.22.2 |
 | DeepSeek Harness | Sandboxed profiles | No | Bundled defaults | Yes | Known provider routes | No | | 0.2.1-rc.2 |
 | Zcode | No | No | Authenticated Z.ai route or configured models | Through the model ID | Canonical Z.ai route, API-equivalent | No | | 0.16.9 |
@@ -188,6 +188,8 @@ credential source without recording either environment value.
 Set `AOP_AGY_SOURCE_DIR` for a nonstandard source profile.
 
 ### Grok Build
+
+Grok Build 2 can sign in with a Cursor account, which it keeps under the `cursor` entry of `auth.json` and uses for inference through `api2.cursor.sh`. AOP then records the run's credential source as `cursor-oauth` (`xai-oauth` for an xAI sign-in); both are subscription billing. Grok Build 2.0.5 passed a live run under `host` and `edit`, and a `--no-web` run that refused shell and web search.
 
 For `edit` and `review`, AOP seeds authentication, configuration, rules, skills, agents, commands,
 hooks, personas, plugins, and workflows into a private `GROK_HOME`. It does not copy sessions, logs,

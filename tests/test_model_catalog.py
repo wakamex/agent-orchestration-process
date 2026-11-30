@@ -93,6 +93,8 @@ class ModelCatalogTest(AOPTestCase):
         catalog = ensure_catalog_fresh()
         commands = []
         monkeypatch.setattr(model_listing, "_require_binary", lambda binary: None)
+        # The installed `agent` may be the Grok agent host; the stub answers `agent`.
+        monkeypatch.setenv("AOP_CURSOR_BIN", "agent")
         monkeypatch.setattr(model_listing, "require_supported_agy", lambda binary: None)
         monkeypatch.setattr(
             model_listing,

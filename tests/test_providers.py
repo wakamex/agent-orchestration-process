@@ -736,6 +736,42 @@ class ProvidersTest(AOPTestCase):
         assert working.succeeded, working.error
         assert working.session_id == hung.session_id
 
+    def test_cursor_agent_binary_skips_the_grok_agent_host(
+        self, tmp_path: Path, monkeypatch: MonkeyPatch
+    ) -> None:
+        from agent_orchestration_process.runner import cursor_agent_binary
+
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        agent = bin_dir / "agent"
+        monkeypatch.setenv("PATH", os.fspath(bin_dir))
+        home = tmp_path / "home"
+        environment = {"HOME": os.fspath(home)}
+
+        def install(version: str) -> None:
+            agent.write_text(f"#!/bin/sh\necho '{version}'\n")
+            agent.chmod(0o755)
+
+        install("2026.11.11-b912975")
+        assert cursor_agent_binary(environment) == "agent"
+
+        # Cursor's updater pointed `agent` at the Grok agent host.
+        install("grok 2.0.5 (d7d7ffad0170, public 1.0.96) [unified]")
+        with raises(AOPError, match="cursor-agent update --channel cursor"):
+            cursor_agent_binary(environment)
+        versions = home / ".local" / "share" / "cursor-agent" / "versions"
+        for name in ("2026.11.05-aaaaaaa", "2026.11.11-b912975"):
+            build = versions / name / "cursor-agent"
+            build.parent.mkdir(parents=True)
+            build.write_text("#!/bin/sh\n")
+            build.chmod(0o755)
+        assert cursor_agent_binary(environment) == os.fspath(
+            versions / "2026.11.11-b912975" / "cursor-agent"
+        )
+        assert cursor_agent_binary({**environment, "AOP_CURSOR_BIN": "/opt/agent"}) == (
+            "/opt/agent"
+        )
+
     def test_devin_defaults_to_swe_and_resumes_exact_session(
         self,
         repository: Path, fake_devin: Path

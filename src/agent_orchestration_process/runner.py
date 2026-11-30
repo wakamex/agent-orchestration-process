@@ -26,7 +26,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Iterator, Protocol, Sequence, TypeVar
+from typing import Any, Callable, Iterator, Mapping, Protocol, Sequence, TypeVar
 
 import yaml
 from yaml.constructor import ConstructorError
@@ -2820,6 +2820,44 @@ class _CursorTurnEnd:
         return sum(1 for record in self._records() if record.get("type") == "turn_ended")
 
 
+def cursor_agent_binary(environment: Mapping[str, str] = os.environ) -> str:
+    """The Cursor Agent executable: AOP_CURSOR_BIN, else `agent`.
+
+    Cursor's updater can switch `agent`, `grok` and `cursor-agent` to the Grok
+    agent host, which reports a `[unified]` version and rejects Cursor
+    Agent's options. The Cursor Agent build it replaced stays installed and
+    is used instead.
+    """
+    configured = environment.get("AOP_CURSOR_BIN")
+    if configured:
+        return configured
+    try:
+        version = subprocess.run(
+            ["agent", "--version"], capture_output=True, text=True, timeout=30
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return "agent"
+    if "[unified]" not in version:
+        return "agent"
+    home = Path(environment.get("HOME") or Path.home())
+    try:
+        switch = json.loads((home / ".cursor" / "grok-switch.json").read_text())
+        previous = switch["previous"]["agentTarget"]
+    except (OSError, ValueError, TypeError, KeyError):
+        previous = None
+    builds = sorted(
+        (home / ".local" / "share" / "cursor-agent" / "versions").glob("*/cursor-agent")
+    )
+    for candidate in (previous, *reversed([str(build) for build in builds])):
+        if isinstance(candidate, str) and os.access(candidate, os.X_OK):
+            return candidate
+    raise AOPError(
+        "`agent` runs the Grok agent host, which does not accept Cursor Agent's "
+        "options, and no Cursor Agent build is installed; restore one with "
+        "`cursor-agent update --channel cursor`, or set AOP_CURSOR_BIN"
+    )
+
+
 class CursorAdapter:
     provider = "cursor"
     modes = frozenset({"agent"})
@@ -2829,7 +2867,7 @@ class CursorAdapter:
     TURN_END_GRACE_SECONDS = 60.0
 
     def __init__(self, binary: str | None = None):
-        self.binary = binary or os.environ.get("AOP_CURSOR_BIN", "agent")
+        self.binary = binary or cursor_agent_binary()
 
     def normalize_options(
         self, model: str | None, effort: str | None

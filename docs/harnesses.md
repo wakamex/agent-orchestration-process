@@ -136,6 +136,8 @@ aop run --agent claude --profile sealed --system-prompt '' --tools Bash,Read,Wri
 
 ### Cursor Agent
 
+Cursor's updater can switch the `agent`, `grok` and `cursor-agent` commands to the Grok agent host, whose `--version` ends in `[unified]` and which rejects Cursor Agent's options. AOP then runs the Cursor Agent build the switch replaced, recorded in `~/.cursor/grok-switch.json`, or the newest one under `~/.local/share/cursor-agent/versions/`, and fails before the run when none is installed. `cursor-agent update --channel cursor` switches the commands back, and `AOP_CURSOR_BIN` names the executable outright.
+
 For `edit` and `review`, AOP seeds CLI configuration, skills, plugins, policies, and authentication
 without copying IDE extensions. Project metadata, chats, tracking data, and Cursor-created worktrees
 start empty. `sealed` receives authentication only, while `host` uses Cursor's native global state.

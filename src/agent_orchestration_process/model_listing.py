@@ -86,9 +86,11 @@ def list_models(
             "--provider model inventory is currently supported only for Codex"
         )
     if agent == "cursor":
-        return _simple_cli_models(
-            agent, _binary("cursor", "AOP_CURSOR_BIN", "agent"), ["models"], catalog
-        )
+        from .runner import cursor_agent_binary
+
+        binary = cursor_agent_binary()
+        _require_binary(binary)
+        return _simple_cli_models(agent, binary, ["models"], catalog)
     if agent == "agy":
         return _agy_models(catalog)
     if agent == "devin":

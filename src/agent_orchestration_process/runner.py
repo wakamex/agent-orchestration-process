@@ -613,19 +613,22 @@ def _codex_no_web_config(
 
 
 def codex_quota(output: str) -> dict[str, Any] | None:
-    """The ChatGPT plan's usage limits during a Codex run, from its
-    account/rateLimits/updated notifications; None without any.
+    """The ChatGPT plan's usage limits during a Codex run, and the part of its
+    usage paid with credits, from its token-usage and
+    account/rateLimits/updated notifications; None without limit reports.
 
     Codex reports the limits after each model request's token usage. A
-    request counts as past a limit when the report before it, or for the
-    first request the report after it, shows a window full or a limit
-    reached. The credit balance is the whole account's, shared with
-    concurrent sessions, so only whether the account could spend credits is
-    kept.
+    request is credit-paid when its own report, the one that follows it,
+    shows a window at 100% or a reached limit with credits available, and
+    the report before it also showed a limit reached, or there is none: the
+    request that fills a window is the plan's, and the first one after a
+    window resets is the plan's again. The credit balance is the whole
+    account's, shared with concurrent sessions, so it is not kept.
     """
     snapshots: list[dict[str, Any]] = []
-    # For each model request, the limits reported before it, if any.
-    requests: list[dict[str, Any] | None] = []
+    # Each model request: its own token usage, and the limit reports before
+    # and after it.
+    requests: list[dict[str, Any]] = []
     total = None
     for line in output.splitlines():
         try:
@@ -634,21 +637,27 @@ def codex_quota(output: str) -> dict[str, Any] | None:
             continue
         if not isinstance(event, dict):
             continue
+        params = event.get("params")
         if event.get("method") == "thread/tokenUsage/updated":
-            # Codex can repeat an update with an unchanged running total.
-            params = event.get("params")
             usage = params.get("tokenUsage") if isinstance(params, dict) else None
             current = usage.get("total") if isinstance(usage, dict) else None
+            # Codex can repeat an update with an unchanged running total.
             if current is None or current != total:
-                requests.append(snapshots[-1] if snapshots else None)
+                last = usage.get("last") if isinstance(usage, dict) else None
+                requests.append({
+                    "usage": last if isinstance(last, dict) else {},
+                    "before": snapshots[-1] if snapshots else None,
+                    "after": None,
+                })
             total = current
             continue
         if event.get("method") != "account/rateLimits/updated":
             continue
-        params = event.get("params")
         limits = params.get("rateLimits") if isinstance(params, dict) else None
         if isinstance(limits, dict):
             snapshots.append(limits)
+            if requests and requests[-1]["after"] is None:
+                requests[-1]["after"] = limits
     if not snapshots:
         return None
     first, last = snapshots[0], snapshots[-1]
@@ -663,9 +672,25 @@ def codex_quota(output: str) -> dict[str, Any] | None:
             (used(snapshot, name) or 0) >= 100 for name in ("primary", "secondary")
         )
 
-    def credits(snapshot: dict[str, Any]) -> dict[str, Any]:
-        value = snapshot.get("credits")
-        return value if isinstance(value, dict) else {}
+    def can_pay(snapshot: dict[str, Any]) -> bool:
+        credits = snapshot.get("credits")
+        return isinstance(credits, dict) and (
+            credits.get("hasCredits") is True or credits.get("unlimited") is True
+        )
+
+    def credit_paid(request: dict[str, Any]) -> bool:
+        own = request["after"] or request["before"]
+        return (
+            own is not None
+            and reached(own)
+            and can_pay(own)
+            and (request["before"] is None or reached(request["before"]))
+        )
+
+    paid = [request for request in requests if credit_paid(request)]
+
+    def tokens(name: str) -> int:
+        return sum(nonnegative_int(request["usage"].get(name)) for request in paid)
 
     windows = []
     for name in ("primary", "secondary"):
@@ -687,28 +712,29 @@ def codex_quota(output: str) -> dict[str, Any] | None:
         "plan_type": last.get("planType"),
         "windows": windows,
         "requests": len(requests),
-        "requests_past_limit": sum(reached(before or first) for before in requests),
+        "requests_past_limit": len(paid),
+        "usage_past_limit": {
+            "input_tokens": tokens("inputTokens"),
+            "cached_input_tokens": tokens("cachedInputTokens"),
+            "cache_write_input_tokens": tokens("cacheWriteInputTokens"),
+            "output_tokens": tokens("outputTokens"),
+            "reasoning_output_tokens": tokens("reasoningOutputTokens"),
+        },
         "limit_reached": any(reached(snapshot) for snapshot in snapshots),
         "rate_limit_reached_type": types[-1] if types else None,
-        "has_credits": credits(first).get("hasCredits") is True,
-        "unlimited_credits": credits(first).get("unlimited") is True,
+        "has_credits": any(can_pay(snapshot) for snapshot in snapshots),
     }
 
 
 def codex_quota_billing(billing: BillingProvenance, output: str) -> BillingProvenance:
-    """Billing with the run's plan limits, moved to credits when every model
-    request came past a plan limit on an account that can spend credits:
-    ChatGPT bills such requests to the account's credits. A run with only
-    some requests past the limit keeps its route, and its quota counts them."""
+    """Billing with the run's plan limits and credit-paid usage, moved to
+    credits when every model request was credit-paid. A run with only some
+    credit-paid requests keeps its route; its quota's requests_past_limit
+    and usage_past_limit give the credit-paid part."""
     quota = codex_quota(output)
     if quota is None:
         return billing
-    if (
-        billing.route == "subscription"
-        and quota["requests"] > 0
-        and quota["requests_past_limit"] == quota["requests"]
-        and (quota["has_credits"] or quota["unlimited_credits"])
-    ):
+    if billing.route == "subscription" and 0 < quota["requests_past_limit"] == quota["requests"]:
         return replace(
             billing,
             route="provider-credits",

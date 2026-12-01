@@ -204,7 +204,9 @@ class UsageSemanticsTest(AOPTestCase):
 
         def request() -> str:
             return json.dumps({"method": "thread/tokenUsage/updated", "params": {
-                "tokenUsage": {"total": {"totalTokens": next(counter) * 100}}}})
+                "tokenUsage": {"total": {"totalTokens": next(counter) * 100},
+                               "last": {"inputTokens": 90, "cachedInputTokens": 40,
+                                        "outputTokens": 10, "reasoningOutputTokens": 3}}}})
 
         def limits(five_hour: int, weekly: int, credits: bool = True) -> str:
             return json.dumps({"method": "account/rateLimits/updated", "params": {"rateLimits": {
@@ -226,20 +228,32 @@ class UsageSemanticsTest(AOPTestCase):
         five_hour = billed(request(), limits(100, 60))
         crossing = billed(request(), limits(90, 99), request(), limits(100, 100), request())
         refused = billed(request(), limits(10, 100, credits=False))
+        # The weekly window resets after the first request.
+        reset = billed(request(), limits(10, 100), request(), limits(5, 3))
 
         assert within.route == "subscription"
         assert (within.quota["requests"], within.quota["requests_past_limit"]) == (2, 0)
         assert weekly.route == five_hour.route == "provider-credits"
+        assert (weekly.quota["requests"], weekly.quota["requests_past_limit"]) == (2, 2)
+        assert weekly.quota["usage_past_limit"] == {
+            "input_tokens": 180, "cached_input_tokens": 80, "cache_write_input_tokens": 0,
+            "output_tokens": 20, "reasoning_output_tokens": 6,
+        }
         assert weekly.credential_source == "chatgpt-oauth"
         assert weekly.quota["windows"][1] == {
             "name": "secondary", "window_minutes": 10080,
             "used_percent_start": 100, "used_percent_end": 100,
         }
         assert "credits_balance_start" not in weekly.quota
-        # Only the request after the limit report was past it.
+        # The request that fills the window is the plan's; only the next is credits.
         assert crossing.route == "subscription"
         assert (crossing.quota["requests"], crossing.quota["requests_past_limit"]) == (3, 1)
+        assert crossing.quota["usage_past_limit"]["input_tokens"] == 90
         assert refused.route == "subscription"
+        assert refused.quota["requests_past_limit"] == 0
+        # The first request after a window reset is the plan's again.
+        assert reset.route == "subscription"
+        assert (reset.quota["requests"], reset.quota["requests_past_limit"]) == (2, 1)
         # An update that repeats the running total is not another request.
         repeat = json.dumps({"method": "thread/tokenUsage/updated", "params": {
             "tokenUsage": {"total": {"totalTokens": 9999}}}})

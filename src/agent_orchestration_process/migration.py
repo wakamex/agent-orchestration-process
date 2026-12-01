@@ -247,15 +247,17 @@ def _upgraded_result_current(
 def _upgraded_codex_quota(
     raw: dict[str, Any], run_dir: Path
 ) -> tuple[dict[str, Any], str] | None:
-    """Upgrade a result, and give a Codex run the plan limits its events
-    reported, billed to credits when every request came past a plan limit."""
+    """Upgrade a result, and give a Codex run the plan limits and the
+    credit-paid usage its events reported, billed to credits when every
+    request was credit-paid."""
     upgraded = _upgraded_claude_turns(raw, run_dir)
     value, outcome = upgraded if upgraded is not None else (raw, None)
     billing = value.get("billing")
+    quota = billing.get("quota") if isinstance(billing, dict) else None
     if (
         value.get("provider") != "codex"
         or not isinstance(billing, dict)
-        or billing.get("quota") is not None
+        or (isinstance(quota, dict) and "usage_past_limit" in quota)
     ):
         return upgraded
     from .runner import codex_quota_billing
@@ -265,10 +267,22 @@ def _upgraded_codex_quota(
         result = RunResult.from_dict(value)
     except (OSError, ValueError, TypeError, KeyError):
         return upgraded
+    if quota is not None:
+        # Recorded before credit-paid usage: judge again from the plan's route.
+        result = replace(
+            result,
+            billing=replace(
+                result.billing,
+                route="subscription" if result.billing.route == "provider-credits" else result.billing.route,
+                detected_by=(result.billing.detected_by or "").split("; Codex rate limits")[0] or None,
+                quota=None,
+            ),
+        )
     billed = codex_quota_billing(result.billing, events_text)
     if billed.quota is None:
         return upgraded
-    return _noted(replace(result, billing=billed).to_dict(), outcome, "codex-quota")
+    conversion = "codex-quota" if quota is None else "codex-credit-usage"
+    return _noted(replace(result, billing=billed).to_dict(), outcome, conversion)
 
 
 def _upgraded_claude_turns(

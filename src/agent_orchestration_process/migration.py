@@ -118,6 +118,10 @@ def _migrate_file(
         if not original.exists():
             folder.mkdir(exist_ok=True)
             shutil.copy2(path, original)
+            migration = value.get("migration")
+            # A recovered result had no original; this upgrade keeps one now.
+            if isinstance(migration, dict) and migration.get("original") is None:
+                value["migration"] = {**migration, "original": original.name}
         RunStore.write_json(path, value)
     return value
 
@@ -194,6 +198,15 @@ def _recovered(run_dir: Path, counts: Counter[str], dry_run: bool) -> dict[str, 
     if result is None:
         counts["result.json: missing"] += 1
         return None
+    if result.provider == "codex":
+        # A later migration would otherwise add the plan limits.
+        from .runner import codex_quota_billing
+
+        try:
+            events_text = (run_dir / "events.jsonl").read_text()
+        except OSError:
+            events_text = ""
+        result = replace(result, billing=codex_quota_billing(result.billing, events_text))
     state_root = run_dir.parent.parent.resolve()
     value = replace(
         result,
@@ -247,8 +260,8 @@ def _upgraded_result_current(
 def _upgraded_codex_quota(
     raw: dict[str, Any], run_dir: Path
 ) -> tuple[dict[str, Any], str] | None:
-    """Upgrade a result, and give a Codex run the per-request facts its
-    events reported, with the plan limits and credit-paid usage derived from
+    """Upgrade a result, and give a Codex run the usage and per-request facts
+    of its own turn, with the plan limits and credit-paid usage derived from
     them, billed to credits when every request was credit-paid."""
     upgraded = _upgraded_claude_turns(raw, run_dir)
     value, outcome = upgraded if upgraded is not None else (raw, None)
@@ -257,32 +270,59 @@ def _upgraded_codex_quota(
     if (
         value.get("provider") != "codex"
         or not isinstance(billing, dict)
-        or (isinstance(quota, dict) and "request_facts" in quota)
+        or (isinstance(quota, dict) and "turn_id" in quota)
     ):
         return upgraded
-    from .runner import codex_quota_billing
+    from .runner import CodexAdapter, codex_quota_billing
 
     try:
         events_text = (run_dir / "events.jsonl").read_text()
         result = RunResult.from_dict(value)
     except (OSError, ValueError, TypeError, KeyError):
         return upgraded
+    conversions = []
     if quota is not None:
-        # Recorded before per-request facts: judge again from the plan's route.
+        # Recorded before the turn's own facts: usage could count a repeated
+        # update twice, and the facts could include earlier turns.
+        parsed = CodexAdapter._parse_events(events_text)
+        if parsed["usage_observed"] and parsed["usage"] != result.usage:
+            result = replace(
+                result,
+                usage=parsed["usage"],
+                calculated_cost=estimate_api_cost(
+                    result.model,
+                    parsed["usage"],
+                    provider="zai" if result.inference_route else "openai",
+                    started_at=result.started_at,
+                    finished_at=result.finished_at,
+                    requests=[(usage, None) for usage in parsed["request_usages"]],
+                ),
+            )
+            conversions.append("codex-turn-usage")
+        # Judge again from the route AOP detected before its credit verdict.
+        detected = result.billing.detected_by or ""
+        verdict = "Codex rate limits: every request past a plan limit"
         result = replace(
             result,
             billing=replace(
                 result.billing,
-                route="subscription" if result.billing.route == "provider-credits" else result.billing.route,
-                detected_by=(result.billing.detected_by or "").split("; Codex rate limits")[0] or None,
+                route=(
+                    "subscription"
+                    if result.billing.route == "provider-credits" and verdict in detected
+                    else result.billing.route
+                ),
+                detected_by=detected.replace(f"; {verdict}", "").replace(verdict, "") or None,
                 quota=None,
             ),
         )
     billed = codex_quota_billing(result.billing, events_text)
-    if billed.quota is None:
+    if billed.quota is None and not conversions:
         return upgraded
-    conversion = "codex-quota" if quota is None else "codex-request-facts"
-    return _noted(replace(result, billing=billed).to_dict(), outcome, conversion)
+    conversions.append("codex-quota" if quota is None else "codex-turn-facts")
+    value = replace(result, billing=billed if billed.quota is not None else result.billing).to_dict()
+    for conversion in conversions:
+        value, outcome = _noted(value, outcome, conversion)
+    return value, outcome
 
 
 def _upgraded_claude_turns(

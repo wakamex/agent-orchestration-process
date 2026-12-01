@@ -196,6 +196,41 @@ class UsageSemanticsTest(AOPTestCase):
         assert usage.cache_write_input_tokens == 11_802
         assert usage.cache_write_1h_input_tokens == 10_000
 
+    def test_codex_usage_and_facts_cover_only_this_turn_counted_once(self) -> None:
+        from agent_orchestration_process.runner import CodexAdapter, codex_quota
+
+        def update(turn: str, total: int, last: int) -> str:
+            return json.dumps({"method": "thread/tokenUsage/updated", "emittedAtMs": total,
+                               "params": {"turnId": turn, "tokenUsage": {
+                                   "total": {"inputTokens": total}, "last": {"inputTokens": last}}}})
+
+        def limits(weekly: int) -> str:
+            return json.dumps({"method": "account/rateLimits/updated", "emittedAtMs": 0,
+                               "params": {"rateLimits": {
+                                   "limitId": "codex",
+                                   "primary": {"usedPercent": 1, "windowDurationMins": 300},
+                                   "secondary": {"usedPercent": weekly, "windowDurationMins": 10080},
+                                   "credits": {"hasCredits": True}, "planType": "plus"}}})
+
+        output = "\n".join([
+            json.dumps({"id": 3, "result": {"turn": {"id": "now"}}}),
+            # A resumed thread's earlier turn, then this turn's two requests,
+            # one update repeated, and two limit reports after the second.
+            update("before", 500, 500), limits(50),
+            update("now", 600, 100), limits(60),
+            update("now", 600, 100),
+            update("now", 650, 50), limits(99), limits(100),
+        ])
+
+        usage = CodexAdapter._parse_events(output)["usage"]
+        quota = codex_quota(output)
+
+        assert usage.input_tokens == 150
+        assert quota["turn_id"] == "now"
+        assert [fact["tokens"]["input_tokens"] for fact in quota["request_facts"]] == [100, 50]
+        assert quota["request_facts"][1]["limits_after"]["secondary"]["used_percent"] == 100
+        assert quota["request_facts"][0]["limits_after"]["limit_id"] == "codex"
+
     def test_codex_runs_past_a_plan_limit_are_billed_to_credits(self) -> None:
         from agent_orchestration_process.models import BillingProvenance
         from agent_orchestration_process.runner import codex_quota_billing

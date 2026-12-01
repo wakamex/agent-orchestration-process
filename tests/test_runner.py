@@ -2087,6 +2087,40 @@ class LostAndUnpricedResultTest(AOPTestCase):
         again = migrate_runs(runs)
         assert again["result.json: current"] == 1, again
 
+    def test_a_recovered_codex_run_gets_its_plan_limits_once(
+        self, repository: Path, fake_codex: Path
+    ) -> None:
+        from agent_orchestration_process.migration import migrate_runs
+
+        manager = WorktreeManager.discover(repository)
+        run = AgentRunner(manager, CodexAdapter(os.fspath(fake_codex))).run(
+            task="killed-codex", prompt="first"
+        )
+        runs = manager.state_dir / "runs"
+        run_dir = runs / run.run_id
+        events = (run_dir / "events.jsonl").read_text()
+        (run_dir / "events.jsonl").write_text(events + json.dumps({
+            "method": "account/rateLimits/updated", "emittedAtMs": 1, "params": {"rateLimits": {
+                "limitId": "codex",
+                "primary": {"usedPercent": 10, "windowDurationMins": 300, "resetsAt": 2},
+                "secondary": {"usedPercent": 40, "windowDurationMins": 10080, "resetsAt": 3},
+                "credits": {"hasCredits": True, "unlimited": False, "balance": "1"},
+                "planType": "plus", "rateLimitReachedType": None,
+            }},
+        }) + "\n")
+        (run_dir / "result.json").unlink()
+        (results_archive_dir() / f"{run.run_id}.json").unlink()
+
+        counts = migrate_runs(runs)
+        recovered = json.loads((run_dir / "result.json").read_text())
+        again = migrate_runs(runs)
+
+        assert counts["result.json: recovered"] == 1
+        assert recovered["billing"]["quota"]["plan_type"] == "plus"
+        assert recovered["migration"]["conversions"] == ["recovered"]
+        # The second pass finds nothing left to add.
+        assert again["result.json: current"] == 1, again
+
     def test_migration_prices_a_result_whose_model_gained_a_rate(
         self, repository: Path, fake_cursor: Path
     ) -> None:

@@ -625,11 +625,8 @@ def codex_quota(output: str) -> dict[str, Any] | None:
     window resets is the plan's again. The credit balance is the whole
     account's, shared with concurrent sessions, so it is not kept.
     """
-    snapshots: list[dict[str, Any]] = []
-    # Each model request: its own token usage, and the limit reports before
-    # and after it.
-    requests: list[dict[str, Any]] = []
-    total = None
+    events = []
+    turn_id = None
     for line in output.splitlines():
         try:
             event = json.loads(line)
@@ -637,9 +634,23 @@ def codex_quota(output: str) -> dict[str, Any] | None:
             continue
         if not isinstance(event, dict):
             continue
+        events.append(event)
+        result = event.get("result")
+        turn = result.get("turn") if event.get("id") == 3 and isinstance(result, dict) else None
+        if isinstance(turn, dict) and isinstance(turn.get("id"), str):
+            turn_id = turn["id"]
+    snapshots: list[dict[str, Any]] = []
+    # Each model request of this run's turn: its own token usage, and the
+    # limit reports before and after it.
+    requests: list[dict[str, Any]] = []
+    total = None
+    for event in events:
         params = event.get("params")
         if event.get("method") == "thread/tokenUsage/updated":
-            usage = params.get("tokenUsage") if isinstance(params, dict) else None
+            # A resumed thread also reports its earlier turns' usage.
+            if not isinstance(params, dict) or params.get("turnId") != turn_id:
+                continue
+            usage = params.get("tokenUsage")
             current = usage.get("total") if isinstance(usage, dict) else None
             # Codex can repeat an update with an unchanged running total.
             if current is None or current != total:
@@ -650,7 +661,8 @@ def codex_quota(output: str) -> dict[str, Any] | None:
                     "before": snapshots[-1] if snapshots else None,
                     "after": None,
                 })
-            total = current
+            if current is not None:
+                total = current
             continue
         if event.get("method") != "account/rateLimits/updated":
             continue
@@ -658,7 +670,8 @@ def codex_quota(output: str) -> dict[str, Any] | None:
         if isinstance(limits, dict):
             limits = {**limits, "emittedAtMs": event.get("emittedAtMs")}
             snapshots.append(limits)
-            if requests and requests[-1]["after"] is None:
+            # The last report before the next request, which judges that one.
+            if requests:
                 requests[-1]["after"] = limits
     if not snapshots:
         return None
@@ -695,15 +708,21 @@ def codex_quota(output: str) -> dict[str, Any] | None:
         """One limit report as recorded facts."""
         if snapshot is None:
             return None
-        fact: dict[str, Any] = {"at_ms": snapshot.get("emittedAtMs")}
+        fact: dict[str, Any] = {
+            "at_ms": snapshot.get("emittedAtMs"),
+            "limit_id": snapshot.get("limitId"),
+        }
         for name in ("primary", "secondary"):
             window = snapshot.get(name)
-            if isinstance(window, dict):
-                fact[name] = {
+            fact[name] = (
+                {
                     "used_percent": used(snapshot, name),
                     "window_minutes": window.get("windowDurationMins"),
                     "resets_at": window.get("resetsAt"),
                 }
+                if isinstance(window, dict)
+                else None
+            )
         credits = snapshot.get("credits")
         credits = credits if isinstance(credits, dict) else {}
         fact["rate_limit_reached_type"] = snapshot.get("rateLimitReachedType")
@@ -740,6 +759,7 @@ def codex_quota(output: str) -> dict[str, Any] | None:
     ]
     return {
         "source": "Codex account/rateLimits/updated",
+        "turn_id": turn_id,
         "plan_type": last.get("planType"),
         "windows": windows,
         # Facts: each model request's time, tokens, and the limit report
@@ -782,7 +802,9 @@ def codex_quota_billing(billing: BillingProvenance, output: str) -> BillingProve
         return replace(
             billing,
             route="provider-credits",
-            detected_by=f"{billing.detected_by}; Codex rate limits: every request past a plan limit",
+            detected_by="; ".join(
+                filter(None, [billing.detected_by, "Codex rate limits: every request past a plan limit"])
+            ),
             quota=quota,
         )
     return replace(billing, quota=quota)
@@ -1408,6 +1430,7 @@ class CodexAdapter:
                 elif error is None:
                     error = "Codex app-server request failed"
 
+        running_total = None
         for event in events:
             method = event.get("method")
             params = event.get("params")
@@ -1421,6 +1444,13 @@ class CodexAdapter:
                 last = (
                     token_usage.get("last") if isinstance(token_usage, dict) else None
                 )
+                total = token_usage.get("total") if isinstance(token_usage, dict) else None
+                # Codex can send an update again with an unchanged running
+                # total; its last usage is then the earlier request's.
+                if total is not None and total == running_total:
+                    continue
+                if total is not None:
+                    running_total = total
                 if isinstance(last, dict):
                     usage_observed = True
                     request_usage = TokenUsage(

@@ -552,16 +552,16 @@ class MigrationTest(AOPTestCase):
         assert migrated["migration"]["original"] == "result.pre-v3.json"
         assert migrate_runs(state / "runs")["result.json: current"] == 1
 
-        # A quota recorded before credit-paid usage is judged again.
+        # A quota recorded before the turn's own facts is judged again.
         recorded = json.loads((run_dir / "result.json").read_text())
-        del recorded["billing"]["quota"]["request_facts"]
+        del recorded["billing"]["quota"]["turn_id"]
         (run_dir / "result.json").write_text(json.dumps(recorded))
         migrate_runs(state / "runs")
         again = json.loads((run_dir / "result.json").read_text())
         assert again["billing"]["route"] == "provider-credits"
         assert again["billing"]["detected_by"].count("Codex rate limits") == 1
         assert len(again["billing"]["quota"]["request_facts"]) == 1
-        assert again["migration"]["conversions"][-1] == "codex-request-facts"
+        assert again["migration"]["conversions"][-1] == "codex-turn-facts"
 
     def _devin_run(self, tmp_path: Path, metrics: list[tuple[str, int, dict]]) -> Path:
         """A Devin run that failed before AOP read usage, recorded as measured

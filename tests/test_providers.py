@@ -172,9 +172,10 @@ class ProvidersTest(AOPTestCase):
         xai = {"https://auth.x.ai::user": {"key": "k", "auth_mode": "oidc"}}
 
         assert billing(xai) == ("subscription", "xai-oauth")
+        # The Cursor sign-in bills the Cursor account, as Cursor Agent runs do.
         assert billing({**xai, "cursor::session": {"key": "k", "auth_mode": "oidc"}}) == (
-            "subscription",
-            "cursor-oauth",
+            "provider-credits",
+            "cursor-account",
         )
         # Its no-web proxy lets the Cursor sign-in reach Cursor's API.
         assert "api2.cursor.sh:443" in egress.allowed_endpoints("grok", [])

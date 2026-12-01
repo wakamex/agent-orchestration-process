@@ -612,6 +612,105 @@ def _codex_no_web_config(
     }
 
 
+def codex_quota(output: str) -> dict[str, Any] | None:
+    """The ChatGPT plan's usage limits during a Codex run, from its
+    account/rateLimits/updated notifications; None without any.
+
+    Codex reports the limits after each model request's token usage. A
+    request counts as past a limit when the report before it, or for the
+    first request the report after it, shows a window full or a limit
+    reached. The credit balance is the whole account's, shared with
+    concurrent sessions, so only whether the account could spend credits is
+    kept.
+    """
+    snapshots: list[dict[str, Any]] = []
+    # For each model request, the limits reported before it, if any.
+    requests: list[dict[str, Any] | None] = []
+    for line in output.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("method") == "thread/tokenUsage/updated":
+            requests.append(snapshots[-1] if snapshots else None)
+            continue
+        if event.get("method") != "account/rateLimits/updated":
+            continue
+        params = event.get("params")
+        limits = params.get("rateLimits") if isinstance(params, dict) else None
+        if isinstance(limits, dict):
+            snapshots.append(limits)
+    if not snapshots:
+        return None
+    first, last = snapshots[0], snapshots[-1]
+
+    def used(snapshot: dict[str, Any], name: str) -> float | None:
+        window = snapshot.get(name)
+        value = window.get("usedPercent") if isinstance(window, dict) else None
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+    def reached(snapshot: dict[str, Any]) -> bool:
+        return snapshot.get("rateLimitReachedType") is not None or any(
+            (used(snapshot, name) or 0) >= 100 for name in ("primary", "secondary")
+        )
+
+    def credits(snapshot: dict[str, Any]) -> dict[str, Any]:
+        value = snapshot.get("credits")
+        return value if isinstance(value, dict) else {}
+
+    windows = []
+    for name in ("primary", "secondary"):
+        window = first.get(name) if isinstance(first.get(name), dict) else last.get(name)
+        if isinstance(window, dict):
+            windows.append({
+                "name": name,
+                "window_minutes": window.get("windowDurationMins"),
+                "used_percent_start": used(first, name),
+                "used_percent_end": used(last, name),
+            })
+    types = [
+        snapshot["rateLimitReachedType"]
+        for snapshot in snapshots
+        if snapshot.get("rateLimitReachedType") is not None
+    ]
+    return {
+        "source": "Codex account/rateLimits/updated",
+        "plan_type": last.get("planType"),
+        "windows": windows,
+        "requests": len(requests),
+        "requests_past_limit": sum(reached(before or first) for before in requests),
+        "limit_reached": any(reached(snapshot) for snapshot in snapshots),
+        "rate_limit_reached_type": types[-1] if types else None,
+        "has_credits": credits(first).get("hasCredits") is True,
+        "unlimited_credits": credits(first).get("unlimited") is True,
+    }
+
+
+def codex_quota_billing(billing: BillingProvenance, output: str) -> BillingProvenance:
+    """Billing with the run's plan limits, moved to credits when every model
+    request came past a plan limit on an account that can spend credits:
+    ChatGPT bills such requests to the account's credits. A run with only
+    some requests past the limit keeps its route, and its quota counts them."""
+    quota = codex_quota(output)
+    if quota is None:
+        return billing
+    if (
+        billing.route == "subscription"
+        and quota["requests"] > 0
+        and quota["requests_past_limit"] == quota["requests"]
+        and (quota["has_credits"] or quota["unlimited_credits"])
+    ):
+        return replace(
+            billing,
+            route="provider-credits",
+            detected_by=f"{billing.detected_by}; Codex rate limits: every request past a plan limit",
+            quota=quota,
+        )
+    return replace(billing, quota=quota)
+
+
 class CodexAdapter:
     provider = "codex"
     modes = frozenset({"agent"})
@@ -803,14 +902,15 @@ class CodexAdapter:
         else:
             error = None
 
-        billing = (
+        billing = codex_quota_billing(
             BillingProvenance(
                 route="subscription",
                 credential_source="chatgpt-oauth",
                 detected_by="Codex source getAuthStatus",
             )
             if auth_source is not None
-            else self._billing_provenance(request, worktree.path, environment)
+            else self._billing_provenance(request, worktree.path, environment),
+            capture.stdout,
         )
         finished_at = _now()
         accounting = _finalize_accounting(

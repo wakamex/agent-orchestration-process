@@ -196,6 +196,50 @@ class UsageSemanticsTest(AOPTestCase):
         assert usage.cache_write_input_tokens == 11_802
         assert usage.cache_write_1h_input_tokens == 10_000
 
+    def test_codex_runs_past_a_plan_limit_are_billed_to_credits(self) -> None:
+        from agent_orchestration_process.models import BillingProvenance
+        from agent_orchestration_process.runner import codex_quota_billing
+
+        request = json.dumps({"method": "thread/tokenUsage/updated", "params": {}})
+
+        def limits(five_hour: int, weekly: int, credits: bool = True) -> str:
+            return json.dumps({"method": "account/rateLimits/updated", "params": {"rateLimits": {
+                "primary": {"usedPercent": five_hour, "windowDurationMins": 300},
+                "secondary": {"usedPercent": weekly, "windowDurationMins": 10080},
+                "credits": {"hasCredits": credits, "unlimited": False, "balance": "9.5"},
+                "planType": "plus", "rateLimitReachedType": None,
+            }}})
+
+        def billed(*events: str) -> BillingProvenance:
+            plan = BillingProvenance(
+                route="subscription", credential_source="chatgpt-oauth", detected_by="test"
+            )
+            return codex_quota_billing(plan, "\n".join(events))
+
+        # Codex reports the limits after each request's usage.
+        within = billed(request, limits(10, 40), request, limits(11, 41))
+        weekly = billed(request, limits(10, 100), request, limits(11, 100))
+        five_hour = billed(request, limits(100, 60))
+        crossing = billed(request, limits(90, 99), request, limits(100, 100), request)
+        refused = billed(request, limits(10, 100, credits=False))
+
+        assert within.route == "subscription"
+        assert (within.quota["requests"], within.quota["requests_past_limit"]) == (2, 0)
+        assert weekly.route == five_hour.route == "provider-credits"
+        assert weekly.credential_source == "chatgpt-oauth"
+        assert weekly.quota["windows"][1] == {
+            "name": "secondary", "window_minutes": 10080,
+            "used_percent_start": 100, "used_percent_end": 100,
+        }
+        assert "credits_balance_start" not in weekly.quota
+        # Only the request after the limit report was past it.
+        assert crossing.route == "subscription"
+        assert (crossing.quota["requests"], crossing.quota["requests_past_limit"]) == (3, 1)
+        assert refused.route == "subscription"
+        assert billed() == BillingProvenance(
+            route="subscription", credential_source="chatgpt-oauth", detected_by="test"
+        )
+
     def test_claude_run_of_several_turns_counts_every_turn(self) -> None:
         # Each turn ends in a result event with that turn's usage alone, and
         # total_cost_usd and modelUsage are running totals.

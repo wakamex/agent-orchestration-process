@@ -219,7 +219,7 @@ def _upgraded_result_current(
 ) -> tuple[dict[str, Any], str] | None:
     """Upgrade a result, then price it if it has usage but no cost and
     model-prices now has a rate for its model."""
-    upgraded = _upgraded_claude_turns(raw, run_dir)
+    upgraded = _upgraded_codex_quota(raw, run_dir)
     value, outcome = upgraded if upgraded is not None else (raw, None)
     if value.get("calculated_cost") is not None or value.get("usage") is None:
         return upgraded
@@ -241,13 +241,34 @@ def _upgraded_result_current(
     )
     if cost is None:
         return upgraded
-    value = {**value, "calculated_cost": cost.to_dict()}
-    if outcome is None:
-        value["migration"] = _record(value.get("usage_schema"), ["priced"], "result.json")
-        return value, "priced"
-    value["migration"]["conversions"].append("priced")
-    conversions, note, rest = outcome.partition(" (")
-    return value, f"{conversions}+priced{note}{rest}"
+    return _noted({**value, "calculated_cost": cost.to_dict()}, outcome, "priced")
+
+
+def _upgraded_codex_quota(
+    raw: dict[str, Any], run_dir: Path
+) -> tuple[dict[str, Any], str] | None:
+    """Upgrade a result, and give a Codex run the plan limits its events
+    reported, billed to credits when every request came past a plan limit."""
+    upgraded = _upgraded_claude_turns(raw, run_dir)
+    value, outcome = upgraded if upgraded is not None else (raw, None)
+    billing = value.get("billing")
+    if (
+        value.get("provider") != "codex"
+        or not isinstance(billing, dict)
+        or billing.get("quota") is not None
+    ):
+        return upgraded
+    from .runner import codex_quota_billing
+
+    try:
+        events_text = (run_dir / "events.jsonl").read_text()
+        result = RunResult.from_dict(value)
+    except (OSError, ValueError, TypeError, KeyError):
+        return upgraded
+    billed = codex_quota_billing(result.billing, events_text)
+    if billed.quota is None:
+        return upgraded
+    return _noted(replace(result, billing=billed).to_dict(), outcome, "codex-quota")
 
 
 def _upgraded_claude_turns(
@@ -289,15 +310,7 @@ def _upgraded_claude_turns(
     else:
         conversion = "claude-turn-usage"
         result = replace(result, usage=usage)
-    migration = value.get("migration") if outcome is not None else None
-    value = result.to_dict()
-    if migration is None:
-        value["migration"] = _record(value.get("usage_schema"), [conversion], "result.json")
-        return value, f"{conversion} (usage changed)"
-    migration["conversions"].append(conversion)
-    value["migration"] = migration
-    conversions, note, rest = outcome.partition(" (")
-    return value, f"{conversions}+{conversion} (usage changed)"
+    return _noted(result.to_dict(), outcome, conversion, " (usage changed)")
 
 
 def _upgraded_devin_usage(
@@ -355,15 +368,7 @@ def _upgraded_devin_usage(
         )
     else:
         return upgraded
-    migration = value.get("migration") if outcome is not None else None
-    value = result.to_dict()
-    if migration is None:
-        value["migration"] = _record(value.get("usage_schema"), [conversion], "result.json")
-        return value, f"{conversion} (usage changed)"
-    migration["conversions"].append(conversion)
-    value["migration"] = migration
-    conversions, note, rest = outcome.partition(" (")
-    return value, f"{conversions}+{conversion} (usage changed)"
+    return _noted(result.to_dict(), outcome, conversion, " (usage changed)")
 
 
 def _upgraded_result_with_project(
@@ -381,13 +386,7 @@ def _upgraded_result_with_project(
         workdir = None
     if not isinstance(workdir, str) or not workdir:
         return upgraded
-    value = {**value, "project_dir": workdir}
-    if outcome is None:
-        value["migration"] = _record(value.get("usage_schema"), ["project-dir"], "result.json")
-        return value, "project-dir"
-    value["migration"]["conversions"].append("project-dir")
-    conversions, note, rest = outcome.partition(" (")
-    return value, f"{conversions}+project-dir{note}{rest}"
+    return _noted({**value, "project_dir": workdir}, outcome, "project-dir")
 
 
 def _upgraded_result(
@@ -399,18 +398,9 @@ def _upgraded_result(
     raw = {**raw, "state_root": str(run_dir.parent.parent.resolve())}
     upgraded = _upgraded_result_fields(raw, run_dir)
     if upgraded is None:
-        result = RunResult.from_dict(raw)
-        result = replace(
-            result,
-            migration=_record(
-                raw.get("usage_schema"), ["state-root"], "result.json"
-            ),
-        )
-        return result.to_dict(), "state-root"
+        return _noted(RunResult.from_dict(raw).to_dict(), None, "state-root")
     value, outcome = upgraded
-    value["migration"]["conversions"].append("state-root")
-    conversions, note, rest = outcome.partition(" (")
-    return value, f"{conversions}+state-root{note}{rest}"
+    return _noted(value, outcome, "state-root")
 
 
 def _upgraded_result_fields(
@@ -595,6 +585,26 @@ def _parent_run_id(run_dir: Path) -> str | None:
         return None
     parent_run_id = raw_request.get("parent_run_id")
     return parent_run_id if isinstance(parent_run_id, str) and parent_run_id else None
+
+
+def _noted(
+    value: dict[str, Any], outcome: str | None, conversion: str, note: str = ""
+) -> tuple[dict[str, Any], str]:
+    """Add a conversion to a result's migration record, after any it already
+    lists, and return the result with its outcome label."""
+    earlier = value.get("migration")
+    if isinstance(earlier, dict) and isinstance(earlier.get("conversions"), list):
+        value["migration"] = {
+            **earlier,
+            "conversions": [*earlier["conversions"], conversion],
+            "migrated_at": datetime.now(UTC).isoformat(),
+        }
+    else:
+        value["migration"] = _record(value.get("usage_schema"), [conversion], "result.json")
+    if outcome is None:
+        return value, conversion + note
+    conversions, separator, rest = outcome.partition(" (")
+    return value, f"{conversions}+{conversion}" + (f"{separator}{rest}" if separator else note)
 
 
 def _record(schema: str | None, conversions: list[str], name: str) -> dict[str, Any]:

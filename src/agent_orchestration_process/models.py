@@ -165,6 +165,9 @@ class BillingProvenance:
     route: str = "unknown"
     credential_source: str | None = None
     detected_by: str | None = None
+    # The plan's usage limits and credit balance as the harness reported them
+    # during the run, when it does.
+    quota: dict[str, Any] | None = None
 
     @classmethod
     def from_dict(cls, value: dict[str, Any] | None) -> BillingProvenance:

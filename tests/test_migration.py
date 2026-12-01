@@ -517,6 +517,41 @@ class MigrationTest(AOPTestCase):
         assert migrated["migration"]["conversions"] == ["claude-uncached-usage"]
         assert migrate_runs(state / "runs")["result.json: current"] == 1
 
+    def test_codex_results_take_the_plan_limits_their_events_reported(self, tmp_path):
+        state = tmp_path / ".aop"
+        limits = {"method": "account/rateLimits/updated", "params": {"rateLimits": {
+            "primary": {"usedPercent": 0, "windowDurationMins": 300},
+            "secondary": {"usedPercent": 100, "windowDurationMins": 10080},
+            "credits": {"hasCredits": True, "unlimited": False, "balance": "5.0"},
+            "planType": "plus", "rateLimitReachedType": None,
+        }}}
+        run_dir = write_run(state / "runs", result(
+            "codex",
+            usage(10, 4, 2, 1),
+            usage_schema=TOKEN_USAGE_SCHEMA,
+            accounting_status="complete",
+            state_root=str(state.resolve()),
+            mode="agent",
+            effort=None,
+            time_to_first_event_seconds=None,
+            time_to_first_response_seconds=None,
+            billing={"route": "subscription", "credential_source": "chatgpt-oauth",
+                     "detected_by": "codex login status"},
+            migration={"from_usage_schema": "aop-token-usage-v2",
+                       "conversions": ["v2-schema"], "original": "result.pre-v3.json",
+                       "migrated_at": "2026-11-01T00:00:00+00:00"},
+        ), events=[{"method": "thread/tokenUsage/updated", "params": {}}, limits])
+
+        migrate_runs(state / "runs")
+
+        migrated = json.loads((run_dir / "result.json").read_text())
+        assert migrated["billing"]["route"] == "provider-credits"
+        assert migrated["billing"]["quota"]["requests_past_limit"] == 1
+        # The earlier conversion stays listed before the new one.
+        assert migrated["migration"]["conversions"] == ["v2-schema", "codex-quota"]
+        assert migrated["migration"]["original"] == "result.pre-v3.json"
+        assert migrate_runs(state / "runs")["result.json: current"] == 1
+
     def _devin_run(self, tmp_path: Path, metrics: list[tuple[str, int, dict]]) -> Path:
         """A Devin run that failed before AOP read usage, recorded as measured
         zeros priced at $0, beside its task's session database."""

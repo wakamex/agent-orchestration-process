@@ -88,20 +88,20 @@ information for AOP to calculate an API-equivalent cost, so their calculated cos
 
 A ChatGPT subscription covers Codex requests until a plan limit is reached, in either the 5-hour or the weekly window; past that, an account with credits pays for each request from its credit balance. On this host the balance stayed the same between consecutive Codex runs made under both limits and fell between most runs made with either window full.
 
-Codex's app-server reports the limits after each model request. A request is credit-paid when its own report, the one that follows it, shows a window at 100% or a reached limit while the account has credits, and the report before it also showed a limit reached, or there is none. So the request that fills a window is still the plan's, and so is the first request after a window resets. clanker-analytics applies the same rule to Codex's own session logs. AOP records the limits and the credit-paid part in `billing.quota`:
+Codex's app-server reports the limits after each model request, and AOP records these reports as facts in `billing.quota`, so a program that sees all of an account's sessions, such as clanker-analytics, can apply its own billing rule to them:
 
 | Field | Meaning |
 | --- | --- |
 | `plan_type` | The ChatGPT plan, such as `plus` |
+| `request_facts` | One entry per model request, in order: `at_ms`, the request's time in Unix milliseconds; `tokens`, its own `input_tokens` (including cached input), `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens` and `reasoning_output_tokens`; and `limits_after`, the limit report that followed it, or null |
+| `limits_before_first` | A limit report Codex sent before the first request, or null |
 | `windows` | Each limit window's length in minutes and its used percent at the first and last report |
-| `requests` | Model requests in the run, one per token-usage report with a new running total |
-| `requests_past_limit` | The credit-paid requests |
-| `usage_past_limit` | The credit-paid requests' tokens, from each request's own usage: `input_tokens` (including cached input), `cached_input_tokens`, `cache_write_input_tokens`, `output_tokens`, `reasoning_output_tokens` |
-| `limit_reached` | Whether any report showed a window at 100% or a reached limit |
-| `rate_limit_reached_type` | The last limit type Codex named, if any |
-| `has_credits` | Whether any report showed credits available |
 
-When every request is credit-paid, `billing.route` is `provider-credits` in place of `subscription`, and `billing.detected_by` says so after the original detection. A run with only some credit-paid requests keeps `subscription`, so a consumer that separates credit-paid usage should use `usage_past_limit`. AOP does not record the credit balance: it belongs to the whole account, so its change during one run also counts other sessions' spending. Results of harnesses that report no plan limits have `billing.quota` null.
+Each limit report holds `at_ms`; `primary` and `secondary`, each with `used_percent`, `window_minutes` and `resets_at` in Unix seconds; `rate_limit_reached_type`; `has_credits`; and `unlimited_credits`. A request counts as one token-usage report with a new running total.
+
+AOP also derives a verdict from these facts for callers that do not apply a rule of their own. A request is credit-paid when its own report, the one that follows it, shows a window at 100% or a reached limit while credits are available, and the report before it in the run also showed a limit reached, or there is none. So the request that fills a window is still the plan's, and so is the first request after a window resets. The derived fields are `requests`, `requests_past_limit` (the credit-paid requests), `usage_past_limit` (their tokens, keyed like `tokens`), `limit_reached` and `has_credits` (any report), and `rate_limit_reached_type` (the last one named). When every request is credit-paid, `billing.route` is `provider-credits` in place of `subscription`, and `billing.detected_by` says so after the original detection. AOP sees only its own run, so a rule that compares readings across sessions should be applied to the facts, not taken from these fields.
+
+AOP does not record the credit balance: it belongs to the whole account, so its change during one run also counts other sessions' spending. Results of harnesses that report no plan limits have `billing.quota` null.
 
 ## Results archive
 
@@ -142,7 +142,7 @@ Results convert as follows:
 | Results with usage but no calculated cost, such as Cursor and Devin runs recorded before AOP priced them, whose model model-prices now has a rate for at the run's time | `calculated_cost` priced from the recorded usage |
 | Runs that have a `request.json` but no `result.json`, because AOP was killed outright, for example by SIGKILL, an out-of-memory kill or a host restart, and whose harness writes usage to its event stream (Claude, Codex, Cursor, Grok, OpenCode, Antigravity, Muse, DeepSeek Harness) | a result rebuilt from `events.jsonl` with the session ID and the usage seen, accounting `partial`, and the error saying it was recovered; runs whose task lock is still held are skipped as running. For Claude, output counts in the stream can lag, so they are a lower bound |
 | Results without `state_root` | `state_root` set to the `.aop` directory that holds the run directory |
-| Codex results whose `events.jsonl` holds plan-limit updates | `billing.quota` added (`codex-quota`), or recomputed with `usage_past_limit` when it predates that field (`codex-credit-usage`), and `billing.route` set to `provider-credits` when every request was credit-paid |
+| Codex results whose `events.jsonl` holds plan-limit updates | `billing.quota` added (`codex-quota`), or recomputed with per-request facts when it predates them (`codex-credit-usage`, `codex-request-facts`), and `billing.route` set to `provider-credits` when every request was credit-paid |
 | `api_equivalent_cost`, `billing.actual_cost_known`, `calculated_cost.estimated`, `read_paths` | folded into `calculated_cost` or `provider_reported_cost`, removed, or renamed to `inputs` |
 
 When a conversion changes a result's usage, the migration reprices `calculated_cost` with model-prices at the run's own time and records the price data in `pricing_basis`. A run the model-prices data cannot price for that whole span gets a null cost. Results whose usage is unchanged keep their stored cost.

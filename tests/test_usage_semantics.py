@@ -245,6 +245,20 @@ class UsageSemanticsTest(AOPTestCase):
             "used_percent_start": 100, "used_percent_end": 100,
         }
         assert "credits_balance_start" not in weekly.quota
+        # Each request's facts: its time, tokens and the report after it.
+        fact = weekly.quota["request_facts"][0]
+        assert fact["tokens"] == {
+            "input_tokens": 90, "cached_input_tokens": 40, "cache_write_input_tokens": 0,
+            "output_tokens": 10, "reasoning_output_tokens": 3,
+        }
+        assert fact["limits_after"]["secondary"] == {
+            "used_percent": 100, "window_minutes": 10080, "resets_at": None,
+        }
+        assert (fact["limits_after"]["has_credits"], fact["limits_after"]["unlimited_credits"]) == (
+            True, False,
+        )
+        assert len(crossing.quota["request_facts"]) == 3
+        assert crossing.quota["request_facts"][2]["limits_after"] is None
         # The request that fills the window is the plan's; only the next is credits.
         assert crossing.route == "subscription"
         assert (crossing.quota["requests"], crossing.quota["requests_past_limit"]) == (3, 1)

@@ -247,9 +247,9 @@ def _upgraded_result_current(
 def _upgraded_codex_quota(
     raw: dict[str, Any], run_dir: Path
 ) -> tuple[dict[str, Any], str] | None:
-    """Upgrade a result, and give a Codex run the plan limits and the
-    credit-paid usage its events reported, billed to credits when every
-    request was credit-paid."""
+    """Upgrade a result, and give a Codex run the per-request facts its
+    events reported, with the plan limits and credit-paid usage derived from
+    them, billed to credits when every request was credit-paid."""
     upgraded = _upgraded_claude_turns(raw, run_dir)
     value, outcome = upgraded if upgraded is not None else (raw, None)
     billing = value.get("billing")
@@ -257,7 +257,7 @@ def _upgraded_codex_quota(
     if (
         value.get("provider") != "codex"
         or not isinstance(billing, dict)
-        or (isinstance(quota, dict) and "usage_past_limit" in quota)
+        or (isinstance(quota, dict) and "request_facts" in quota)
     ):
         return upgraded
     from .runner import codex_quota_billing
@@ -268,7 +268,7 @@ def _upgraded_codex_quota(
     except (OSError, ValueError, TypeError, KeyError):
         return upgraded
     if quota is not None:
-        # Recorded before credit-paid usage: judge again from the plan's route.
+        # Recorded before per-request facts: judge again from the plan's route.
         result = replace(
             result,
             billing=replace(
@@ -281,7 +281,7 @@ def _upgraded_codex_quota(
     billed = codex_quota_billing(result.billing, events_text)
     if billed.quota is None:
         return upgraded
-    conversion = "codex-quota" if quota is None else "codex-credit-usage"
+    conversion = "codex-quota" if quota is None else "codex-request-facts"
     return _noted(replace(result, billing=billed).to_dict(), outcome, conversion)
 
 

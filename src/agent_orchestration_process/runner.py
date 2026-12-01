@@ -645,6 +645,7 @@ def codex_quota(output: str) -> dict[str, Any] | None:
             if current is None or current != total:
                 last = usage.get("last") if isinstance(usage, dict) else None
                 requests.append({
+                    "at_ms": event.get("emittedAtMs"),
                     "usage": last if isinstance(last, dict) else {},
                     "before": snapshots[-1] if snapshots else None,
                     "after": None,
@@ -655,6 +656,7 @@ def codex_quota(output: str) -> dict[str, Any] | None:
             continue
         limits = params.get("rateLimits") if isinstance(params, dict) else None
         if isinstance(limits, dict):
+            limits = {**limits, "emittedAtMs": event.get("emittedAtMs")}
             snapshots.append(limits)
             if requests and requests[-1]["after"] is None:
                 requests[-1]["after"] = limits
@@ -689,6 +691,35 @@ def codex_quota(output: str) -> dict[str, Any] | None:
 
     paid = [request for request in requests if credit_paid(request)]
 
+    def report(snapshot: dict[str, Any] | None) -> dict[str, Any] | None:
+        """One limit report as recorded facts."""
+        if snapshot is None:
+            return None
+        fact: dict[str, Any] = {"at_ms": snapshot.get("emittedAtMs")}
+        for name in ("primary", "secondary"):
+            window = snapshot.get(name)
+            if isinstance(window, dict):
+                fact[name] = {
+                    "used_percent": used(snapshot, name),
+                    "window_minutes": window.get("windowDurationMins"),
+                    "resets_at": window.get("resetsAt"),
+                }
+        credits = snapshot.get("credits")
+        credits = credits if isinstance(credits, dict) else {}
+        fact["rate_limit_reached_type"] = snapshot.get("rateLimitReachedType")
+        fact["has_credits"] = credits.get("hasCredits") is True
+        fact["unlimited_credits"] = credits.get("unlimited") is True
+        return fact
+
+    def request_tokens(usage: dict[str, Any]) -> dict[str, int]:
+        return {
+            "input_tokens": nonnegative_int(usage.get("inputTokens")),
+            "cached_input_tokens": nonnegative_int(usage.get("cachedInputTokens")),
+            "cache_write_input_tokens": nonnegative_int(usage.get("cacheWriteInputTokens")),
+            "output_tokens": nonnegative_int(usage.get("outputTokens")),
+            "reasoning_output_tokens": nonnegative_int(usage.get("reasoningOutputTokens")),
+        }
+
     def tokens(name: str) -> int:
         return sum(nonnegative_int(request["usage"].get(name)) for request in paid)
 
@@ -711,6 +742,19 @@ def codex_quota(output: str) -> dict[str, Any] | None:
         "source": "Codex account/rateLimits/updated",
         "plan_type": last.get("planType"),
         "windows": windows,
+        # Facts: each model request's time, tokens, and the limit report
+        # that followed it, and any report before the first request.
+        "limits_before_first": report(requests[0]["before"] if requests else first),
+        "request_facts": [
+            {
+                "at_ms": request["at_ms"],
+                "tokens": request_tokens(request["usage"]),
+                "limits_after": report(request["after"]),
+            }
+            for request in requests
+        ],
+        # Derived from the facts by AOP's credit rule, for callers that do
+        # not apply the rule themselves.
         "requests": len(requests),
         "requests_past_limit": len(paid),
         "usage_past_limit": {

@@ -626,6 +626,7 @@ def codex_quota(output: str) -> dict[str, Any] | None:
     snapshots: list[dict[str, Any]] = []
     # For each model request, the limits reported before it, if any.
     requests: list[dict[str, Any] | None] = []
+    total = None
     for line in output.splitlines():
         try:
             event = json.loads(line)
@@ -634,7 +635,13 @@ def codex_quota(output: str) -> dict[str, Any] | None:
         if not isinstance(event, dict):
             continue
         if event.get("method") == "thread/tokenUsage/updated":
-            requests.append(snapshots[-1] if snapshots else None)
+            # Codex can repeat an update with an unchanged running total.
+            params = event.get("params")
+            usage = params.get("tokenUsage") if isinstance(params, dict) else None
+            current = usage.get("total") if isinstance(usage, dict) else None
+            if current is None or current != total:
+                requests.append(snapshots[-1] if snapshots else None)
+            total = current
             continue
         if event.get("method") != "account/rateLimits/updated":
             continue

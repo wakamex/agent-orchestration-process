@@ -200,7 +200,11 @@ class UsageSemanticsTest(AOPTestCase):
         from agent_orchestration_process.models import BillingProvenance
         from agent_orchestration_process.runner import codex_quota_billing
 
-        request = json.dumps({"method": "thread/tokenUsage/updated", "params": {}})
+        counter = iter(range(1, 100))
+
+        def request() -> str:
+            return json.dumps({"method": "thread/tokenUsage/updated", "params": {
+                "tokenUsage": {"total": {"totalTokens": next(counter) * 100}}}})
 
         def limits(five_hour: int, weekly: int, credits: bool = True) -> str:
             return json.dumps({"method": "account/rateLimits/updated", "params": {"rateLimits": {
@@ -217,11 +221,11 @@ class UsageSemanticsTest(AOPTestCase):
             return codex_quota_billing(plan, "\n".join(events))
 
         # Codex reports the limits after each request's usage.
-        within = billed(request, limits(10, 40), request, limits(11, 41))
-        weekly = billed(request, limits(10, 100), request, limits(11, 100))
-        five_hour = billed(request, limits(100, 60))
-        crossing = billed(request, limits(90, 99), request, limits(100, 100), request)
-        refused = billed(request, limits(10, 100, credits=False))
+        within = billed(request(), limits(10, 40), request(), limits(11, 41))
+        weekly = billed(request(), limits(10, 100), request(), limits(11, 100))
+        five_hour = billed(request(), limits(100, 60))
+        crossing = billed(request(), limits(90, 99), request(), limits(100, 100), request())
+        refused = billed(request(), limits(10, 100, credits=False))
 
         assert within.route == "subscription"
         assert (within.quota["requests"], within.quota["requests_past_limit"]) == (2, 0)
@@ -236,6 +240,10 @@ class UsageSemanticsTest(AOPTestCase):
         assert crossing.route == "subscription"
         assert (crossing.quota["requests"], crossing.quota["requests_past_limit"]) == (3, 1)
         assert refused.route == "subscription"
+        # An update that repeats the running total is not another request.
+        repeat = json.dumps({"method": "thread/tokenUsage/updated", "params": {
+            "tokenUsage": {"total": {"totalTokens": 9999}}}})
+        assert billed(repeat, repeat, limits(10, 40)).quota["requests"] == 1
         assert billed() == BillingProvenance(
             route="subscription", credential_source="chatgpt-oauth", detected_by="test"
         )

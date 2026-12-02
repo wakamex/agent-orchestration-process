@@ -35,7 +35,7 @@ Every adapter supports bounded execution, exact resume, the `edit`, `review`, `s
 | OpenCode | All profiles | No | Account | No | API-equivalent | When emitted | | 1.19.3 |
 | Antigravity | No | No | Account | No | API-equivalent | No | 1.1.16 | 1.5.22 |
 | Grok Build | Sandboxed profiles | No | Account | No | API-equivalent | When emitted | | 2.0.5 |
-| Hermes | All profiles | Experimental | Configured route | Yes | API-equivalent or Hermes's own figure | When emitted | | 0.22.2 |
+| Hermes | All profiles | Experimental | Configured route | Yes | API-equivalent or Hermes's own figure | When emitted | | a6d60ed (2026-12-01) |
 | DeepSeek Harness | Sandboxed profiles | No | Bundled defaults | Yes | Known provider routes | No | | 0.2.1-rc.2 |
 | Zcode | No | No | Authenticated Z.ai route or configured models | Through the model ID | Canonical Z.ai route, API-equivalent | No | | 0.16.9 |
 | Muse Code | Sandboxed profiles | No | Cached account catalog | No | API-equivalent | No | | 1.4.23 |

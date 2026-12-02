@@ -28,7 +28,7 @@ Every adapter supports bounded execution, exact resume, the `edit`, `review`, `s
 
 | Harness | Enforced `--no-web` | Participant mode | Model inventory | Provider override | Calculated cost | Provider-reported cost | Minimum version | Last tested |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Codex | All profiles | No | Account or authenticated route | Z.AI Coding Plan | API-equivalent | No | 0.150.1 | 0.168.0-alpha.6 |
+| Codex | All profiles | No | Account or authenticated route | Z.AI Coding Plan | API-equivalent | No | 0.150.1 | 0.173.0 |
 | Claude Code | All profiles | No | Native inventory plus catalog | No | Claude Code's own figure | No | | 2.1.334 |
 | Cursor Agent | No | No | Account | No | API-equivalent | No | | 2026.11.11 |
 | Devin CLI | Sandboxed profiles | No | Account | No | API-equivalent | No | | 3000.14.30821 |

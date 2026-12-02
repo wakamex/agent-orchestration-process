@@ -28,17 +28,17 @@ Every adapter supports bounded execution, exact resume, the `edit`, `review`, `s
 
 | Harness | Enforced `--no-web` | Participant mode | Model inventory | Provider override | Calculated cost | Provider-reported cost | Minimum version | Last tested |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Codex | All profiles | No | Account or authenticated route | Z.AI Coding Plan | API-equivalent | No | 0.150.1 | 0.163.0 |
-| Claude Code | All profiles | No | Native inventory plus catalog | No | Claude Code's own figure | No | | 2.1.308 |
-| Cursor Agent | No | No | Account | No | API-equivalent | No | | 2026.11.05 |
-| Devin CLI | Sandboxed profiles | No | Account | No | API-equivalent | No | | 3000.11.234 |
+| Codex | All profiles | No | Account or authenticated route | Z.AI Coding Plan | API-equivalent | No | 0.150.1 | 0.168.0-alpha.6 |
+| Claude Code | All profiles | No | Native inventory plus catalog | No | Claude Code's own figure | No | | 2.1.334 |
+| Cursor Agent | No | No | Account | No | API-equivalent | No | | 2026.11.11 |
+| Devin CLI | Sandboxed profiles | No | Account | No | API-equivalent | No | | 3000.14.30821 |
 | OpenCode | All profiles | No | Account | No | API-equivalent | When emitted | | 1.19.3 |
-| Antigravity | No | No | Account | No | API-equivalent | No | 1.1.16 | 1.4.5 |
+| Antigravity | No | No | Account | No | API-equivalent | No | 1.1.16 | 1.5.22 |
 | Grok Build | Sandboxed profiles | No | Account | No | API-equivalent | When emitted | | 2.0.5 |
 | Hermes | All profiles | Experimental | Configured route | Yes | API-equivalent or Hermes's own figure | When emitted | | 0.22.2 |
 | DeepSeek Harness | Sandboxed profiles | No | Bundled defaults | Yes | Known provider routes | No | | 0.2.1-rc.2 |
 | Zcode | No | No | Authenticated Z.ai route or configured models | Through the model ID | Canonical Z.ai route, API-equivalent | No | | 0.16.9 |
-| Muse Code | Sandboxed profiles | No | Cached account catalog | No | API-equivalent | No | | 1.4.12 |
+| Muse Code | Sandboxed profiles | No | Cached account catalog | No | API-equivalent | No | | 1.4.23 |
 
 "Sandboxed profiles" means `edit`, `review`, and `sealed`: these harnesses rely on AOP's network namespace for `--no-web`, so a `host` run with `--no-web` is refused.
 

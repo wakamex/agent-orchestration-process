@@ -29,7 +29,7 @@ Two options make a `host` run behave like the harness started by hand in a direc
 `request.json` records both, and `aop resume` reuses them. The effective policy reports the workspace content as `caller-directory` and the state as `harness-native`. For example, from a separate records directory records directory:
 
 ```sh
-aop run --agent claude --profile host --workdir /code/debate --native-state --prompt-parts turn.json
+aop run --agent claude --profile host --workdir ~/projects/app --native-state --prompt-parts turn.json
 ```
 
 ## Sealed runs

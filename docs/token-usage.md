@@ -88,7 +88,7 @@ information for AOP to calculate an API-equivalent cost, so their calculated cos
 
 A ChatGPT subscription covers Codex requests until a plan limit is reached, in either the 5-hour or the weekly window; past that, an account with credits pays for each request from its credit balance. Included plan usage is used first, so the credit balance stays the same while both windows are under their limits.
 
-Codex's app-server reports the limits after each model request, and AOP records these reports as facts in `billing.quota`, so a program that sees all of an account's sessions can apply its own billing rule to them:
+Codex's app-server reports the limits after each model request, and AOP records these reports as facts in `billing.quota`, so a program that sees all of an account's sessions, such as [clanker-analytics](https://pypi.org/project/clanker-analytics/), can apply its own billing rule to them:
 
 | Field | Meaning |
 | --- | --- |

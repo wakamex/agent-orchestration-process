@@ -1406,7 +1406,8 @@ if prompt != "OPENCODE_ERROR":
         "sessionID": session_id,
         "part": {{
             "type": "step-finish",
-            "reason": "stop",
+            # The model reached its output limit mid-answer.
+            "reason": "length" if prompt == "OPENCODE_LENGTH" else "stop",
             "tokens": {{
                 "total": 60,
                 "input": 40,

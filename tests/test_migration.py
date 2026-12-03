@@ -563,6 +563,34 @@ class MigrationTest(AOPTestCase):
         assert len(again["billing"]["quota"]["request_facts"]) == 1
         assert again["migration"]["conversions"][-1] == "codex-turn-facts"
 
+    def test_opencode_results_cut_off_at_the_output_limit_fail(self, tmp_path):
+        from agent_orchestration_process.runner import OPENCODE_OUTPUT_LIMIT_ERROR
+
+        state = tmp_path / ".aop"
+        run_dir = write_run(state / "runs", result(
+            "opencode",
+            usage(100, 0, 32_000, 31_000),
+            usage_schema=TOKEN_USAGE_SCHEMA,
+            accounting_status="complete",
+            state_root=str(state.resolve()),
+            mode="agent",
+            effort=None,
+            time_to_first_event_seconds=None,
+            time_to_first_response_seconds=None,
+        ), events=[
+            {"type": "text", "sessionID": "session", "part": {"type": "text", "text": '{"w":"ab'}},
+            {"type": "step_finish", "sessionID": "session",
+             "part": {"type": "step-finish", "reason": "length", "tokens": {"output": 32_000}}},
+        ])
+
+        migrate_runs(state / "runs")
+
+        migrated = json.loads((run_dir / "result.json").read_text())
+        assert migrated["error"] == OPENCODE_OUTPUT_LIMIT_ERROR
+        assert migrated["succeeded"] is False
+        assert migrated["migration"]["conversions"] == ["opencode-output-limit"]
+        assert migrate_runs(state / "runs")["result.json: current"] == 1
+
     def _devin_run(self, tmp_path: Path, metrics: list[tuple[str, int, dict]]) -> Path:
         """A Devin run that failed before AOP read usage, recorded as measured
         zeros priced at $0, beside its task's session database."""

@@ -232,7 +232,7 @@ def _upgraded_result_current(
 ) -> tuple[dict[str, Any], str] | None:
     """Upgrade a result, then price it if it has usage but no cost and
     model-prices now has a rate for its model."""
-    upgraded = _upgraded_codex_quota(raw, run_dir)
+    upgraded = _upgraded_opencode_limit(raw, run_dir)
     value, outcome = upgraded if upgraded is not None else (raw, None)
     if value.get("calculated_cost") is not None or value.get("usage") is None:
         return upgraded
@@ -255,6 +255,32 @@ def _upgraded_result_current(
     if cost is None:
         return upgraded
     return _noted({**value, "calculated_cost": cost.to_dict()}, outcome, "priced")
+
+
+def _upgraded_opencode_limit(
+    raw: dict[str, Any], run_dir: Path
+) -> tuple[dict[str, Any], str] | None:
+    """Upgrade a result, and fail an OpenCode run whose answer was cut off at
+    the model's output-token limit, which results recorded as succeeded or
+    without a final response."""
+    upgraded = _upgraded_codex_quota(raw, run_dir)
+    value, outcome = upgraded if upgraded is not None else (raw, None)
+    from .runner import OPENCODE_OUTPUT_LIMIT_ERROR, OpenCodeAdapter
+
+    if value.get("provider") != "opencode" or value.get("error") == OPENCODE_OUTPUT_LIMIT_ERROR:
+        return upgraded
+    if value.get("timed_out") or value.get("interrupted"):
+        return upgraded
+    try:
+        events_text = (run_dir / "events.jsonl").read_text()
+        result = RunResult.from_dict(value)
+    except (OSError, ValueError, TypeError, KeyError):
+        return upgraded
+    if OpenCodeAdapter._parse(events_text, result.model)["finish_reason"] != "length":
+        return upgraded
+    return _noted(
+        replace(result, error=OPENCODE_OUTPUT_LIMIT_ERROR).to_dict(), outcome, "opencode-output-limit"
+    )
 
 
 def _upgraded_codex_quota(

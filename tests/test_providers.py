@@ -1127,6 +1127,18 @@ class ProvidersTest(AOPTestCase):
             resumed.command.index("--variant") : resumed.command.index("--variant") + 2
         ]
 
+    def test_opencode_answer_cut_off_at_the_output_limit_fails(
+        self, repository: Path, fake_opencode: Path
+    ) -> None:
+        manager = WorktreeManager.discover(repository)
+        runner = AgentRunner(manager, OpenCodeAdapter(os.fspath(fake_opencode)))
+
+        result = runner.run(task="opencode-length", prompt="OPENCODE_LENGTH")
+
+        assert not result.succeeded
+        assert result.error == runner_module.OPENCODE_OUTPUT_LIMIT_ERROR
+        assert "OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX" in result.error
+
     def test_opencode_stuck_after_a_provider_error_fails_naming_it(
         self, repository: Path, fake_opencode: Path, monkeypatch: MonkeyPatch
     ) -> None:

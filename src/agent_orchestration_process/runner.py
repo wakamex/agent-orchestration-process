@@ -4002,6 +4002,15 @@ class _OpenCodeStall:
         return reason
 
 
+# OpenCode ends a step with reason "length" when the model reaches its output
+# limit, and its answer is then cut off.
+OPENCODE_OUTPUT_LIMIT_ERROR = (
+    "OpenCode stopped at the model's output-token limit before finishing its answer; "
+    "OpenCode's default limit is 32,000 tokens, and OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX "
+    "raises it"
+)
+
+
 class OpenCodeAdapter:
     provider = "opencode"
     modes = frozenset({"agent"})
@@ -4081,6 +4090,8 @@ class OpenCodeAdapter:
             )
         elif resume_error:
             error = resume_error
+        elif parsed["finish_reason"] == "length":
+            error = OPENCODE_OUTPUT_LIMIT_ERROR
         elif not parsed["has_finish"]:
             error = (
                 parsed["error"] or "OpenCode did not emit a terminal step_finish event"
@@ -4230,6 +4241,7 @@ class OpenCodeAdapter:
         error = None
         status = None
         has_finish = False
+        finish_reason = None
         usage_observed = False
         requests = []
         cost_usd = 0.0
@@ -4272,6 +4284,7 @@ class OpenCodeAdapter:
                 error = OpenCodeAdapter._error_message(event.get("error"))
             elif event_type == "step_finish" and isinstance(part, dict):
                 has_finish = True
+                finish_reason = part.get("reason")
                 final_message = "".join(current_message_parts) or None
                 tokens = part.get("tokens")
                 if isinstance(tokens, dict):
@@ -4315,6 +4328,7 @@ class OpenCodeAdapter:
             "error": error,
             "status": status,
             "has_finish": has_finish,
+            "finish_reason": finish_reason,
             "usage": usage,
             "requests": requests,
             "reported_cost": reported_cost,

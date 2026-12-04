@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import stat
 import os
 from pathlib import Path
 import shutil
@@ -60,6 +61,8 @@ def auth_codex(fake_codex):
     owner = """
 if args[:1] == ["-c"]:
     home = pathlib.Path(os.environ["CODEX_HOME"])
+    starts = home / "auth-starts"
+    starts.write_text(str(int(starts.read_text()) + 1 if starts.exists() else 1))
     for line in sys.stdin:
         request = json.loads(line)
         method = request.get("method")
@@ -178,6 +181,32 @@ class CodexAuthTest(AOPTestCase):
         assert len({result.value for result in results}) == 1
         assert results[0].value != previous.value
         assert (source / "refresh-count").read_text() == "1"
+
+    def test_concurrent_runs_share_one_read_of_a_valid_token(self, auth_codex):
+        binary, source = auth_codex
+
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            results = list(pool.map(lambda _: owner(binary, source).read(), range(16)))
+
+        assert len({result.value for result in results}) == 1
+        # Codex started once; the other runs took the shared token.
+        assert (source / "auth-starts").read_text() == "1"
+        assert stat.S_IMODE((source / ".aop-access-token.json").stat().st_mode) == 0o600
+        assert not (source / "refresh-count").exists()
+
+    def test_a_token_near_expiry_is_read_through_codex_again(self, auth_codex):
+        binary, source = auth_codex
+        owner(binary, source).read()
+        current = token(serial=2)
+        write_auth(source, current)
+        (source / ".aop-access-token.json").write_text(
+            json.dumps({"access_token": token(serial=3, expires=int(time.time()) + 60)})
+        )
+
+        fresh = owner(binary, source).read()
+
+        assert fresh.value == current
+        assert (source / "auth-starts").read_text() == "2"
 
     def test_legacy_resume_replaces_copy_without_promoting_it(self, repository, auth_codex):
         binary, source = auth_codex

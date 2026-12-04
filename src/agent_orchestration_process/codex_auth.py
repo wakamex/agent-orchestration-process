@@ -130,8 +130,14 @@ def retire_task_copy(home: Path, archive: Path) -> bool:
     return True
 
 
+# The access token AOP last read through Codex, shared by concurrent runs.
+_CACHE_NAME = ".aop-access-token.json"
+# A cached token closer than this to expiry is read through Codex again.
+_CACHE_MARGIN_SECONDS = 300
+
+
 @contextmanager
-def _refresh_lock(home: Path, deadline: float) -> Iterator[None]:
+def _refresh_lock(home: Path, deadline: float, *, shared: bool = False) -> Iterator[None]:
     # The canonical source owns this lock across repositories and AOP processes.
     path = home / ".aop-auth.lock"
     try:
@@ -143,7 +149,7 @@ def _refresh_lock(home: Path, deadline: float) -> Iterator[None]:
     with os.fdopen(descriptor, "w") as handle:
         while True:
             try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(handle, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
@@ -272,13 +278,28 @@ class CredentialSource:
     def read(
         self, *, previous: AccessToken | None = None, deadline: float | None = None
     ) -> AccessToken:
-        # Native external-auth callbacks have a ten-second timeout.
-        deadline = min(deadline or float("inf"), time.monotonic() + 8)
+        """A valid access token for the source account.
+
+        The token last read through Codex is kept beside the source's own
+        credentials, so concurrent runs share it under a shared lock without
+        starting Codex. Only an expiring or rejected token takes the exclusive
+        lock, under which Codex alone reads and refreshes the credentials.
+        """
+        # Native external-auth callbacks, which pass the rejected token, have
+        # a ten-second timeout; a run's first read may wait longer.
+        cap = 8 if previous is not None else 60
+        deadline = min(deadline or float("inf"), time.monotonic() + cap)
+        with _refresh_lock(self.home, deadline, shared=True):
+            self._check_binding()
+            cached = self._cached(previous)
+        if cached is not None:
+            return cached
         with _refresh_lock(self.home, deadline):
-            if source_binding(self.home) != self.binding:
-                raise AOPError(
-                    "Codex source account changed; refusing credential refresh"
-                )
+            self._check_binding()
+            # Another run may have refreshed while this one waited.
+            cached = self._cached(previous)
+            if cached is not None:
+                return cached
             client = _NativeAuth(self.binary, self.home, self.environment, deadline)
             try:
                 client.call(
@@ -289,8 +310,7 @@ class CredentialSource:
                 client.process.stdin.write('{"method":"initialized","params":{}}\n')
                 client.process.stdin.flush()
                 token = self._read_token(client, refresh=False)
-                # Another controller may already have refreshed while we waited.
-                if token.expires <= time.time() + 30 or (
+                if token.expires <= time.time() + _CACHE_MARGIN_SECONDS or (
                     previous is not None and token.value == previous.value
                 ):
                     refreshed = self._read_token(client, refresh=True)
@@ -301,9 +321,39 @@ class CredentialSource:
                     token = refreshed
                 if token.expires <= time.time():
                     raise AOPError("Codex returned expired source credentials")
-                return token
             finally:
                 client.close()
+            self._cache(token)
+            return token
+
+    def _check_binding(self) -> None:
+        if source_binding(self.home) != self.binding:
+            raise AOPError("Codex source account changed; refusing credential refresh")
+
+    def _cached(self, previous: AccessToken | None) -> AccessToken | None:
+        try:
+            value = json.loads((self.home / _CACHE_NAME).read_text())["access_token"]
+            token = AccessToken.parse(value)
+        except (OSError, ValueError, KeyError, TypeError, AOPError):
+            return None
+        if (
+            token.binding != self.binding
+            or token.expires <= time.time() + _CACHE_MARGIN_SECONDS
+            or (previous is not None and token.value == previous.value)
+        ):
+            return None
+        return token
+
+    def _cache(self, token: AccessToken) -> None:
+        path = self.home / _CACHE_NAME
+        temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        try:
+            descriptor = os.open(temporary, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+            with os.fdopen(descriptor, "w") as handle:
+                json.dump({"access_token": token.value}, handle)
+            os.replace(temporary, path)
+        except OSError:
+            temporary.unlink(missing_ok=True)
 
     def _read_token(self, client: _NativeAuth, *, refresh: bool) -> AccessToken:
         result = client.call(

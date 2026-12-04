@@ -962,11 +962,19 @@ class RunnerTest(AOPTestCase):
         seen: list[str] = []
 
         def watch() -> None:
+            # stdout and stderr are copied by separate threads, so wait for
+            # both while the harness is still blocked.
             deadline = time.monotonic() + 10
             events = tmp_path / "events.jsonl"
+            stderr = tmp_path / "stderr.log"
             while time.monotonic() < deadline:
-                if events.exists() and events.read_text() == "first\n":
-                    seen.append((tmp_path / "stderr.log").read_text())
+                if (
+                    events.exists()
+                    and stderr.exists()
+                    and events.read_text() == "first\n"
+                    and stderr.read_text() == "warming up\n"
+                ):
+                    seen.append(stderr.read_text())
                     break
                 time.sleep(0.01)
             release.touch()

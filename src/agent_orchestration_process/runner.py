@@ -983,6 +983,8 @@ class CodexAdapter:
         )
         if capture.timed_out:
             error = f"timed out after {request.timeout_seconds:g} seconds"
+            if parsed["provider_error"]:
+                error += f"; Codex's last provider error: {parsed['provider_error']}"
         elif capture.protocol_error:
             error = capture.protocol_error
         elif event_error:
@@ -1388,6 +1390,28 @@ class CodexAdapter:
         )
 
     @staticmethod
+    def _provider_error(payload: dict[str, Any]) -> str | None:
+        """A Codex retry error as one line: its details without request IDs
+        and URLs, or its message, with the HTTP status when Codex gives one."""
+        details = payload.get("additionalDetails")
+        text = details if isinstance(details, str) and details else payload.get("message")
+        if not isinstance(text, str) or not text:
+            return None
+        text = re.split(r",\s*(?:request id|url|cf-ray)\b", text, maxsplit=1)[0].strip()
+        info = payload.get("codexErrorInfo")
+        status = next(
+            (
+                value.get("httpStatusCode")
+                for value in (info.values() if isinstance(info, dict) else [])
+                if isinstance(value, dict) and isinstance(value.get("httpStatusCode"), int)
+            ),
+            None,
+        )
+        if status is not None and str(status) not in text:
+            text = f"HTTP {status}: {text}"
+        return text[:200]
+
+    @staticmethod
     def _parse_events(output: str) -> dict[str, Any]:
         session_id = None
         turn_id = None
@@ -1400,6 +1424,7 @@ class CodexAdapter:
         final_message = None
         provider_duration_seconds = None
         provider_status = None
+        provider_error = None
         events = []
         for line in output.splitlines():
             try:
@@ -1497,10 +1522,15 @@ class CodexAdapter:
                         error = "Codex turn was interrupted"
             elif method == "error" and isinstance(params.get("message"), str):
                 error = params["message"]
+            elif method == "error" and isinstance(params.get("error"), dict):
+                # A retry Codex reports while it keeps trying, such as a
+                # throttled request; the last one explains a run that stalls.
+                provider_error = CodexAdapter._provider_error(params["error"]) or provider_error
         return {
             "session_id": session_id,
             "model": model,
             "error": error,
+            "provider_error": provider_error,
             "usage": usage,
             "request_usages": request_usages,
             "completed": completed,

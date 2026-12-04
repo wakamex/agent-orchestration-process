@@ -196,6 +196,24 @@ class UsageSemanticsTest(AOPTestCase):
         assert usage.cache_write_input_tokens == 11_802
         assert usage.cache_write_1h_input_tokens == 10_000
 
+    def test_codex_names_its_last_retry_error(self) -> None:
+        from agent_orchestration_process.runner import CodexAdapter
+
+        def retry(status: int, details: str) -> str:
+            return json.dumps({"method": "error", "params": {"error": {
+                "message": "Reconnecting... 1/5",
+                "codexErrorInfo": {"responseStreamDisconnected": {"httpStatusCode": status}},
+                "additionalDetails": details}}})
+
+        parsed = CodexAdapter._parse_events("\n".join([
+            retry(403, "unexpected status 403 Forbidden: Unknown error, url: wss://example.invalid/x"),
+            retry(429, "exceeded retry limit, last status: 429 Too Many Requests, request id: abc"),
+        ]))
+
+        assert parsed["provider_error"] == "exceeded retry limit, last status: 429 Too Many Requests"
+        assert CodexAdapter._provider_error({"message": "Reconnecting... 2/5", "codexErrorInfo": {
+            "responseStreamDisconnected": {"httpStatusCode": 503}}}) == "HTTP 503: Reconnecting... 2/5"
+
     def test_codex_usage_and_facts_cover_only_this_turn_counted_once(self) -> None:
         from agent_orchestration_process.runner import CodexAdapter, codex_quota
 

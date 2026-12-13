@@ -2128,10 +2128,7 @@ class ProvidersTest(AOPTestCase):
         assert config["permissions"]["aop-no-web"]["network"]["enabled"] is False
         assert resume["params"]["permissions"] == "aop-no-web"
         assert "sandbox" not in resume["params"]
-        filesystem = config["permissions"]["aop-no-web"]["filesystem"]
-        assert filesystem[":root"] == ("write" if profile == "host" else "read")
-        if profile != "host":
-            assert filesystem["/workspace"] == ("write" if profile == "edit" else "read")
+        assert config["permissions"]["aop-no-web"]["filesystem"] == {":root": "write"}
         first_request = json.loads(
             (manager.state_dir / "runs" / first.run_id / "request.json").read_text()
         )

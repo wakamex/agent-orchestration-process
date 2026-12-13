@@ -139,9 +139,7 @@ class RunnerTest(AOPTestCase):
                         # thread-only override. The config must select its profile too.
                         **({"permissions": "aop-no-web"} if explicit_selection else {}),
                         "ephemeral": True,
-                        "config": _codex_no_web_config(
-                            "edit", os.fspath(worktree), [os.fspath(worktree)]
-                        ),
+                        "config": _codex_no_web_config(),
                     },
                 }
             )
@@ -159,41 +157,16 @@ class RunnerTest(AOPTestCase):
                 process.wait(timeout=5)
             process.stdout.close()
 
-    @parametrize(
-        ("profile", "workspace_access", "root_access"),
-        [
-            ("edit", "write", "read"),
-            ("review", "read", "read"),
-            ("sealed", "read", "read"),
-            ("host", None, "write"),
-        ],
-    )
-    def test_codex_no_web_permission_profile_matches_aop_filesystem_contract(
-        self,
-        profile: str, workspace_access: str | None, root_access: str
-    ) -> None:
-        writable_roots = ["/output", "/scratch", "/state", "/cache", "/tmp"]
-        config = _codex_no_web_config(profile, "/workspace", writable_roots)
-        assert config["default_permissions"] == "aop-no-web"
+    def test_codex_no_web_permission_profile_only_cuts_tool_network(self) -> None:
+        config = _codex_no_web_config()
         permission = config["permissions"]["aop-no-web"]
-        filesystem = permission["filesystem"]
 
+        assert config["default_permissions"] == "aop-no-web"
         assert config["web_search"] == "disabled"
-        assert permission["network"] == {"enabled": False}
-        assert filesystem[":root"] == root_access
-        if workspace_access is None:
-            assert "/workspace" not in filesystem
-            assert set(filesystem) == {":root"}
-        else:
-            assert filesystem["/workspace"] == workspace_access
-            for root in writable_roots:
-                assert filesystem[root] == "write"
-                for name in (".git", ".agents", ".codex"):
-                    assert filesystem[f"{root}/{name}"] == "write"
-        if profile == "edit":
-            assert filesystem["/workspace/.git"] == "read"
-            assert filesystem["/workspace/.agents"] == "write"
-            assert filesystem["/workspace/.codex"] == "write"
+        assert permission == {
+            "filesystem": {":root": "write"},
+            "network": {"enabled": False},
+        }
 
     def test_codex_no_web_fails_closed_for_wrong_active_permission_profile(
         self,
@@ -258,10 +231,7 @@ class RunnerTest(AOPTestCase):
             path.mkdir(parents=True)
 
         protocol_cwd = os.fspath(worktree.path) if profile == "host" else "/workspace"
-        writable_roots = (
-            [] if profile == "host" else ["/output", "/scratch", "/state", "/cache", "/tmp"]
-        )
-        config = _codex_no_web_config(profile, protocol_cwd, writable_roots)
+        config = _codex_no_web_config()
         permission = config["permissions"]["aop-no-web"]
         config_lines = [
             'default_permissions = "aop-no-web"',
@@ -354,11 +324,15 @@ class RunnerTest(AOPTestCase):
         workspace_target = (
             os.fspath(worktree.path / "probe") if profile == "host" else "/workspace/probe"
         )
+        git_target = (
+            os.fspath(worktree.path / ".git") if profile == "host" else "/workspace/.git"
+        )
         script = (
             'printf aux > "$1"; '
             'if printf workspace > "$2"; then workspace=writable; else workspace=readonly; fi; '
+            'if printf "" >> "$3"; then git=writable; else git=readonly; fi; '
             f"if exec 3<>/dev/tcp/127.0.0.1/{port}; then network=allowed; else network=blocked; fi; "
-            'printf "%s|%s" "$workspace" "$network"'
+            'printf "%s|%s|%s" "$workspace" "$git" "$network"'
         )
 
         try:
@@ -390,6 +364,7 @@ class RunnerTest(AOPTestCase):
                             "aop-contract-check",
                             output_target,
                             workspace_target,
+                            git_target,
                         ],
                         "cwd": protocol_cwd,
                         "timeoutMs": 5000,
@@ -401,7 +376,12 @@ class RunnerTest(AOPTestCase):
             assert "error" not in result, result
             expected_workspace = "writable" if profile in {"edit", "host"} else "readonly"
             assert result["result"]["exitCode"] == 0
-            assert result["result"]["stdout"] == f"{expected_workspace}|blocked"
+            # AOP's sandbox, not Codex's profile, keeps the worktree's Git
+            # metadata read-only outside the host profile.
+            expected_git = "writable" if profile == "host" else "readonly"
+            assert result["result"]["stdout"] == (
+                f"{expected_workspace}|{expected_git}|blocked"
+            )
             assert output.joinpath("probe").read_text() == "aux"
             assert worktree.path.joinpath("probe").exists() is (profile in {"edit", "host"})
             with raises(TimeoutError):

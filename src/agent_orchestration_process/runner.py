@@ -576,28 +576,13 @@ class AgentAdapter(Protocol):
 
 
 _CODEX_NO_WEB_PERMISSION_PROFILE = "aop-no-web"
-_CODEX_PROTECTED_METADATA_NAMES = (".git", ".agents", ".codex")
-_CODEX_GUEST_WRITABLE_ROOTS = ("/output", "/scratch", "/state", "/cache", "/tmp")
-
-
-def _codex_no_web_config(
-    profile: str, cwd: str, writable_roots: list[str]
-) -> dict[str, Any]:
-    if profile == "host":
-        filesystem = {":root": "write"}
-    else:
-        filesystem = {
-            ":root": "read",
-            cwd: "write" if profile == "edit" else "read",
-        }
-        for root in writable_roots:
-            filesystem[root] = "write"
-            for name in _CODEX_PROTECTED_METADATA_NAMES:
-                filesystem[f"{root.rstrip('/')}/{name}"] = "write"
-        if profile == "edit":
-            for name in _CODEX_PROTECTED_METADATA_NAMES:
-                filesystem[f"{cwd.rstrip('/')}/{name}"] = "write"
-            filesystem[f"{cwd.rstrip('/')}/.git"] = "read"
+def _codex_no_web_config() -> dict[str, Any]:
+    # AOP's sandbox already enforces the profile's filesystem boundary, so
+    # Codex's own sandbox only cuts the tools' network: AOP's proxy cannot
+    # tell Codex's model traffic from a tool's. A writable root keeps Codex's
+    # inner mounts to a minimum, since its sandbox resolves each mount through
+    # every path AOP makes it visible at.
+    filesystem = {":root": "write"}
     return {
         "web_search": "disabled",
         # Codex rebuilds retained config during workspace routing without the
@@ -918,17 +903,6 @@ class CodexAdapter:
         protocol_cwd = (
             os.fspath(worktree.path) if request.profile == "host" else "/workspace"
         )
-        codex_writable_roots = (
-            [
-                environment["AOP_OUTPUT_DIR"],
-                environment["AOP_SCRATCH_DIR"],
-                environment["AOP_PROVIDER_STATE_DIR"],
-                environment["AOP_CACHE_DIR"],
-                "/tmp",
-            ]
-            if request.profile == "host"
-            else list(_CODEX_GUEST_WRITABLE_ROOTS)
-        )
 
         try:
             process = sandbox_launch.popen(
@@ -958,7 +932,6 @@ class CodexAdapter:
                     process,
                     request=request,
                     cwd=protocol_cwd,
-                    writable_roots=codex_writable_roots,
                     started=started,
                     auth_source=auth_source,
                     access_token=access_token,
@@ -1082,7 +1055,6 @@ class CodexAdapter:
         *,
         request: RunRequest,
         cwd: str,
-        writable_roots: list[str],
         started: float,
         auth_source: codex_auth.CredentialSource | None = None,
         access_token: codex_auth.AccessToken | None = None,
@@ -1296,9 +1268,7 @@ class CodexAdapter:
                     if request.model:
                         thread_params["model"] = request.model
                 if request.no_web:
-                    thread_params["config"] = _codex_no_web_config(
-                        request.profile, cwd, writable_roots
-                    )
+                    thread_params["config"] = _codex_no_web_config()
                 send(thread_method, 2, thread_params)
                 if not wait_for(lambda: 2 in responses, deadline) or not response_ok(2):
                     timed_out = deadline is not None and time.monotonic() >= deadline
@@ -8285,15 +8255,7 @@ class AgentRunner:
         effective_policy["controller"] = controller_policy
         effective_policy["provider_runtime"] = provider_runtime_record(self.adapter)
         if request.provider == "codex" and request.no_web:
-            codex_cwd = (
-                os.fspath(worktree.path) if request.profile == "host" else "/workspace"
-            )
-            codex_writable_roots = (
-                [] if request.profile == "host" else list(_CODEX_GUEST_WRITABLE_ROOTS)
-            )
-            codex_config = _codex_no_web_config(
-                request.profile, codex_cwd, codex_writable_roots
-            )
+            codex_config = _codex_no_web_config()
             effective_policy["model_capabilities"]["permission_profile"] = {
                 "id": _CODEX_NO_WEB_PERMISSION_PROFILE,
                 **codex_config["permissions"][_CODEX_NO_WEB_PERMISSION_PROFILE],

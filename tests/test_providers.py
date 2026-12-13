@@ -1770,6 +1770,14 @@ class ProvidersTest(AOPTestCase):
         assert built.succeeded, built.error
         assert resumed.succeeded, resumed.error
         assert resumed.final_message == "answer:built"
+        if profile != "sealed":
+            # Kept outside the repository, which the sandbox mounts read-only,
+            # and removed with the task's other private state.
+            tmp = manager.task_tmp_dir("tmp-build")
+            assert (tmp / "build" / "a.out").read_text() == "built"
+            assert not tmp.is_relative_to(repository)
+            manager.remove_private_state("tmp-build")
+            assert not tmp.exists()
 
     def test_hermes_run_and_exact_resume_report_per_turn_usage(
         self,

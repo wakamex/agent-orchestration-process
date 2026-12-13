@@ -5307,10 +5307,10 @@ def _provider_command(
     scratch = Path(environment["AOP_SCRATCH_DIR"])
     output = Path(environment["AOP_OUTPUT_DIR"])
     input_root = Path(environment["AOP_INPUT_DIR"])
-    # /tmp lives in the task's scratch directory: agents build and test there
-    # and expect the files on resume, as /scratch keeps them.
-    tmp = scratch / "tmp"
-    tmp.mkdir(mode=0o700, exist_ok=True)
+    # /tmp lasts as long as the task's scratch directory: agents build and
+    # test there and expect the files on resume.
+    tmp = Path(environment["AOP_TMP_DIR"])
+    tmp.mkdir(mode=0o700, parents=True, exist_ok=True)
     wrapped = _isolated_root_command(bwrap, tmp)
     if request.profile in {"edit", "review"}:
         wrapped.extend(["--ro-bind", os.fspath(root), "/repository"])
@@ -8386,6 +8386,11 @@ class AgentRunner:
                 "AOP_CACHE_DIR": os.fspath(cache_dir),
                 "AOP_PROVIDER_STATE_DIR": os.fspath(provider_state),
                 "AOP_SCRATCH_DIR": os.fspath(scratch_dir),
+                "AOP_TMP_DIR": os.fspath(
+                    scratch_dir / "tmp"
+                    if request.profile == "sealed"
+                    else self.manager.task_tmp_dir(state_key)
+                ),
                 "AOP_INPUT_DIR": os.fspath(input_projection),
                 "AOP_OUTPUT_DIR": os.fspath(output_dir),
                 "AOP_RUN_ID": request.run_id,

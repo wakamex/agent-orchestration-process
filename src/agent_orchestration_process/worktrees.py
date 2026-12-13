@@ -318,14 +318,21 @@ class WorktreeManager:
         with exclusive_lock(task_lock_path(self.state_dir, task), f"task {task}"):
             return self._remove_private_dirs(task)
 
+    def task_tmp_dir(self, key: str) -> Path:
+        """A task's /tmp, kept outside the repository: a harness sandbox
+        inside AOP's, such as Codex's no-web one, resolves a bind mount to
+        any path it is visible at, and the repository is mounted read-only."""
+        identity = hashlib.sha256(os.fsencode(self.state_dir)).hexdigest()[:24]
+        return _user_state_dir() / "task-tmp" / identity / key
+
     def private_state(self, task: str) -> list[Path]:
         """The private directories a task has, without removing them."""
         self._validate_private_task(task)
         return [
             path
             for path in (
-                self.state_dir / kind / task
-                for kind in ("overlays", "provider-state", "scratch")
+                *(self.state_dir / kind / task for kind in ("overlays", "provider-state", "scratch")),
+                self.task_tmp_dir(task),
             )
             if path.exists()
         ]

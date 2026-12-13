@@ -303,6 +303,7 @@ class RunnerTest(AOPTestCase):
             "AOP_CACHE_DIR": os.fspath(cache),
             "AOP_PROVIDER_STATE_DIR": os.fspath(provider_state),
             "AOP_SCRATCH_DIR": os.fspath(scratch),
+            "AOP_TMP_DIR": os.fspath(tmp_path / "task-tmp"),
             "AOP_OUTPUT_DIR": os.fspath(output),
             "AOP_INPUT_DIR": os.fspath(inputs),
             "AOP_PROFILE": profile,

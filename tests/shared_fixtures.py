@@ -727,6 +727,8 @@ if args == ["auth", "status", "--json"]:
         "loggedIn": True,
         "authMethod": auth_method,
         "apiProvider": "firstParty",
+        "subscriptionType": "max",
+        "planTier": "max_20x",
     }}))
     raise SystemExit(0)
 prompt = sys.stdin.read()

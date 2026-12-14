@@ -673,6 +673,8 @@ class RunnerTest(AOPTestCase):
             "credential_source": "chatgpt-oauth",
             "detected_by": "codex login status",
             "quota": None,
+            "plan": None,
+            "account": None,
         }
         assert persisted_result["calculated_cost"]["pricing_basis"] == (
             model_prices.pricing_basis()

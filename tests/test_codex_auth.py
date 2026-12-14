@@ -15,7 +15,11 @@ import time
 from support import AOPTestCase, fixture, parametrize, raises, skip
 
 from agent_orchestration_process import codex_auth
-from agent_orchestration_process.runner import AgentRunner, CodexAdapter
+from agent_orchestration_process.runner import (
+    AgentRunner,
+    CodexAdapter,
+    account_fingerprint,
+)
 from agent_orchestration_process.worktrees import AOPError, WorktreeManager
 
 
@@ -162,6 +166,10 @@ class CodexAuthTest(AOPTestCase):
             == request.effective_policy["codex_auth"]["account_binding"]
         )
         assert first.billing.route == resumed.billing.route == "subscription"
+        account = codex_auth.AccessToken.parse(original_token).account
+        for result in (first, resumed):
+            assert result.billing.plan == "pro"
+            assert result.billing.account == account_fingerprint(account)
         for result in (first, resumed):
             for artifact in runner.store.path(result.run_id).iterdir():
                 if artifact.is_file():

@@ -981,6 +981,12 @@ class CodexAdapter:
                 route="subscription",
                 credential_source="chatgpt-oauth",
                 detected_by="Codex source getAuthStatus",
+                plan=access_token.plan if access_token is not None else None,
+                account=(
+                    account_fingerprint(access_token.account)
+                    if access_token is not None
+                    else None
+                ),
             )
             if auth_source is not None
             else self._billing_provenance(request, worktree.path, environment),
@@ -1905,10 +1911,13 @@ class ClaudeAdapter:
                     else ""
                 )
                 if normalized == "claudeai":
+                    plan = value.get("planTier") or value.get("subscriptionType")
                     return BillingProvenance(
                         route="subscription",
                         credential_source="claude-oauth",
                         detected_by="claude auth status",
+                        plan=plan if isinstance(plan, str) and plan else None,
+                        account=_claude_account(environment),
                     )
                 if normalized in {"apikey", "console"}:
                     return BillingProvenance(
@@ -6847,6 +6856,21 @@ def _devin_source_config(environment: dict[str, str]) -> Path | None:
     if configured:
         raise AOPError(f"Devin config directory does not exist: {source}")
     return None
+
+
+def account_fingerprint(account_id: str) -> str:
+    """BillingProvenance.account for a provider's account id."""
+    return hashlib.sha256(account_id.encode()).hexdigest()[:16]
+
+
+def _claude_account(environment: dict[str, str]) -> str | None:
+    """The fingerprint of the account in the .claude.json a Claude run used."""
+    try:
+        settings = json.loads(_claude_source(environment)[1].read_text())
+        account = settings["oauthAccount"]["accountUuid"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return account_fingerprint(account) if isinstance(account, str) and account else None
 
 
 def _claude_source(environment: dict[str, str]) -> tuple[Path, Path]:

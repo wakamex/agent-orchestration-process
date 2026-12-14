@@ -84,6 +84,10 @@ OpenCode can report billed per-step cost; Grok can report terminal cost; and Her
 through its selected inference provider. Cursor and Devin do not currently expose enough
 information for AOP to calculate an API-equivalent cost, so their calculated cost remains null.
 
+## Plan and account
+
+A subscription run records the plan and account it ran under, so usage history can tell plans and accounts apart afterwards. `billing.plan` is the plan the harness's sign-in names: Claude's `planTier` from `claude auth status --json`, such as `max_20x`, falling back to its `subscriptionType`, and the `chatgpt_plan_type` in Codex's access token, such as `plus`. `billing.account` is the first 16 hexadecimal digits of the SHA-256 of the provider's account id: Claude's `oauthAccount.accountUuid` in the `.claude.json` the run used, and Codex's `chatgpt_account_id`. It identifies an account without recording an address, and matches the account fingerprint [clanker-usage](https://pypi.org/project/clanker-usage/) records. Both are null for other harnesses, for metered API runs, and in results written before AOP 0.7.6.
+
 ## Plan limits and credits
 
 A ChatGPT subscription covers Codex requests until a plan limit is reached, in either the 5-hour or the weekly window; past that, an account with credits pays for each request from its credit balance. Included plan usage is used first, so the credit balance stays the same while both windows are under their limits.

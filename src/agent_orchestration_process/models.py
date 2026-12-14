@@ -168,6 +168,12 @@ class BillingProvenance:
     # The plan's usage limits and credit balance as the harness reported them
     # during the run, when it does.
     quota: dict[str, Any] | None = None
+    # The subscription plan the harness's sign-in names, such as max_20x.
+    plan: str | None = None
+    # The first 16 hex digits of the SHA-256 of the provider's account id
+    # (Claude's account UUID, ChatGPT's account id), so runs can be told apart
+    # by account without recording an address.
+    account: str | None = None
 
     @classmethod
     def from_dict(cls, value: dict[str, Any] | None) -> BillingProvenance:

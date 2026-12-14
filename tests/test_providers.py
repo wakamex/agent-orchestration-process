@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -25,11 +26,35 @@ from agent_orchestration_process.runner import (
     HermesAdapter,
     _HermesSession,
     OpenCodeAdapter,
+    _claude_account,
+    account_fingerprint,
 )
 from agent_orchestration_process.worktrees import AOPError, Worktree, WorktreeManager
 
 
 AT = "2026-09-01T12:00:00+00:00"
+
+
+class ClaudeAccountTest(AOPTestCase):
+    def test_claude_account_is_a_fingerprint_of_the_signed_in_account_uuid(
+        self, tmp_path: Path
+    ) -> None:
+        home = tmp_path / "home"
+        home.mkdir()
+        assert _claude_account({"HOME": str(home)}) is None
+        (home / ".claude.json").write_text(
+            json.dumps({"oauthAccount": {"accountUuid": "uuid-1", "emailAddress": "a@b.c"}})
+        )
+        assert _claude_account({"HOME": str(home)}) == account_fingerprint("uuid-1")
+        assert account_fingerprint("uuid-1") == hashlib.sha256(b"uuid-1").hexdigest()[:16]
+        config = tmp_path / "other"
+        config.mkdir()
+        (config / ".claude.json").write_text(
+            json.dumps({"oauthAccount": {"accountUuid": "uuid-2"}})
+        )
+        assert _claude_account(
+            {"HOME": str(home), "CLAUDE_CONFIG_DIR": str(config)}
+        ) == account_fingerprint("uuid-2")
 
 
 def _host_request() -> RunRequest:
@@ -484,6 +509,7 @@ class ProvidersTest(AOPTestCase):
         assert first.billing.route == "subscription"
         assert first.billing.credential_source == "claude-oauth"
         assert first.billing.detected_by == "claude auth status"
+        assert first.billing.plan == "max_20x"
         assert first.command[0] == "bwrap"
         assert "--dangerously-skip-permissions" in first.command
         assert ["--model", "opus"] == first.command[

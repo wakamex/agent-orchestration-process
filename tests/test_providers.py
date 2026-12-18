@@ -1660,11 +1660,13 @@ class ProvidersTest(AOPTestCase):
             WorktreeManager.discover(repository), AgyAdapter(os.fspath(fake_agy))
         )
 
-        with raises(AOPError, match="agy effort must be one of: high, low, medium"):
+        with raises(
+            AOPError, match="agy effort must be one of: high, low, max, medium, none, xhigh"
+        ):
             runner.run(
                 task="bad-agy",
                 prompt="test",
-                effort="xhigh",
+                effort="minimal",
             )
 
     def test_agy_rejects_an_unsupported_version_before_creating_state(

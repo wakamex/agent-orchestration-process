@@ -4365,7 +4365,8 @@ class OpenCodeAdapter:
 class AgyAdapter:
     provider = "agy"
     modes = frozenset({"agent"})
-    EFFORTS = {"low", "medium", "high"}
+    # agy --help: none|low|medium|high|xhigh|max
+    EFFORTS = {"none", "low", "medium", "high", "xhigh", "max"}
 
     def __init__(self, binary: str | None = None):
         self.binary = binary or os.environ.get("AOP_AGY_BIN", "agy")
